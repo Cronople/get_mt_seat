@@ -1,6 +1,10 @@
 import time
 from selenium.webdriver.common.by import By
-from essentialDef import send_message, wait_element, printL
+import logging
+from selenium.common.exceptions import NoSuchElementException, TimeoutException, WebDriverException
+from .essentialDef import send_message, wait_element, printL
+
+log = logging.getLogger('core.ticketPage')
 
 
 def login(driver, presetData):
@@ -43,16 +47,17 @@ def login(driver, presetData):
             driver.find_element(By.ID, 'pwd').send_keys(_pw)
             driver.find_element(By.ID, 'btnLogin').click()
             time.sleep(3)
-    except Exception as e:
-        send_message(presetData, '로그인 오류 발생')
-        print(f"로그인 오류 발생: {e}")
+    except WebDriverException as e:
+        # 기존 동작 유지: 로그인 실패해도 계속 진행 (사용자가 직접 로그인할 수 있음). 원인은 로그에 남긴다.
+        send_message(presetData, '로그인 오류 발생 - 브라우저에서 직접 로그인해 주세요')
+        log.error("로그인 오류 발생: %s", e.__class__.__name__, exc_info=True)
 
 
 def checkDateSector(driver):
     try:
         driver.find_element(by=By.ID, value='ticketReservation_Btn')
         return False
-    except:
+    except NoSuchElementException:
         return True
 
 
@@ -77,7 +82,8 @@ def checkTimeSector(driver, seletedTime):
                 timeList.append(button_element)
             
             return timeList
-    except Exception:
+    except (TimeoutException, NoSuchElementException):
+        log.debug('회차 목록 없음', exc_info=True)
         return None
 
 
@@ -90,7 +96,7 @@ def selectDate(driver, seleted_date):
     if len(dates) > 1:
         if seleted_date == '':
             for i, e in enumerate(dates):
-                print(i,'] ', e.text)
+                print(i,'] ', e.text, flush=True)
             print('---------------------------')
             date = input('날짜 선택 (숫자로): ')
             seleted_date = date

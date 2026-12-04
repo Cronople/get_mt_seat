@@ -1,9 +1,10 @@
+# [비활성화 2026-12-04] 예매 보조 모드 전환으로 이 모듈은 호출되지 않는다 (app/core/flow.py 머리말 참고). 원본 보존용.
 import time
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.select import Select
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
-from essentialDef import send_message, wait_element, checkAlert
+from .essentialDef import send_message, wait_element, checkAlert
 
 
 def ticketSelect(driver, presetData):

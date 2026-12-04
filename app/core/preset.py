@@ -1,3 +1,4 @@
+# [비활성화 2026-12-04] 예매 보조 모드 전환으로 이 모듈은 호출되지 않는다 (app/core/flow.py 머리말 참고). 원본 보존용.
 def getPreset(profile):
 
     config = {}

@@ -1,8 +1,16 @@
-__pycache__/*.pyc
-buildfolder/__pycache__/*.pyc
-buildfolder/mmocr_fixed/__pycache__/*.pyc
-mmocr/save/rec_word03/epoch_100.pth
-buildfolder/mmcv-2.0.0rc4-cp38-cp38-win_amd64.whl
-buildfolder/mmocr_fixed/save/rec_word03/epoch_100.pth
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# 사용자 데이터 (평문 민감정보 포함 — 절대 커밋 금지)
+profiles/
+data/
+logs/
 *_run.bat
-data/*.txt
+
+# 비활성(주석 처리)된 기존 OCR 기능의 대용량 파일
+ocr/mmocr_fixed/save/
+img/
+gpu/

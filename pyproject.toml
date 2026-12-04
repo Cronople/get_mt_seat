@@ -1,0 +1,27 @@
+[project]
+name = "get-mt-seat"
+version = "2.0.0.dev0"
+description = "멜론티켓 예매 보조 프로그램 (접속·로그인·오픈 감지·알림, 예매 조작은 사용자가 직접)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "selenium>=4.27,<5",
+    "pydantic>=2.7,<3",
+    "requests>=2.31,<3",
+    "nicegui>=2.0,<4",
+    "platformdirs>=4",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=8",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q -p no:logging"
+filterwarnings = ["ignore::DeprecationWarning:starlette.*", "ignore:Using `httpx`"]

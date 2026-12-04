@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>fake show</title>
+<div id="noticeAlert_layerpopup_cookie" onclick="this.remove()" style="border:1px solid">공지 닫기</div>
+<div id="area">예매 오픈 전</div>
+<script>
+// 새로고침 없이 3초 뒤 예매 영역이 열린다 (실제 사이트처럼)
+setTimeout(() => {
+  document.getElementById('area').innerHTML = `
+    <ul id="box_list_date"><li class="item_date" onclick="window.picked=0">D1</li><li class="item_date" onclick="window.picked=1">D2</li></ul>
+    <div id="section_time"><div class="box_type_list"><ul id="list_time"></ul></div></div>
+    <button id="ticketReservation_Btn" onclick="window.open('booking.html','bk','width=800,height=600')">예매하기</button>`;
+}, 3000);
+</script>
