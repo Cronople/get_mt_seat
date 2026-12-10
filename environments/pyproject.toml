@@ -1,0 +1,26 @@
+# 패키지 목록 (2026-12-08: 프로그램 폴더 environments/ 로 옮김 — uv sync --project environments, 가상환경은 environments/.venv)
+[project]
+name = "get-mt-seat"
+version = "2.0.0.dev0"
+description = "멜론티켓 예매 보조 프로그램 (접속·로그인·오픈 감지·알림, 예매 조작은 사용자가 직접)"
+requires-python = ">=3.10"
+dependencies = [
+    "selenium>=4.27,<5",
+    "pydantic>=2.7,<3",
+    "requests>=2.31,<3",
+    "nicegui>=2.0,<4",
+    "platformdirs>=4",
+    # [비활성] 보안문자 OCR(app/core/fixed6) — 제품 흐름에서는 쓰지 않고 테스트에서만 검증 (2026-12-07)
+    "onnxruntime>=1.17",
+    "opencv-python-headless>=4.8",
+    "numpy>=1.24",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.29.0",
+    "pytest>=8",
+]
+
+[tool.uv]
+package = false

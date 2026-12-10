@@ -1,4 +1,61 @@
 <!doctype html><meta charset="utf-8"><title>booking</title>
-<div id="certification" style="display: block;">보안문자</div>
+<!-- 보안문자 레이어: 2026-12-08 실측(214071 onestop.htm)과 같은 id·동작 -->
+<div class="layerPop" id="certification" style="display: block;">
+  <p class="ment">부정예매 방지를 위해 보안문자를 정확히 입력해주세요.</p>
+  <img id="captchaImg" alt=""> <button id="btnReload" type="button" class="reflash">새로고침</button>
+  <input id="label-for-captcha" value="">
+  <div class="errorMessage" id="errorMessage" style="display:none;">문자를 정확히 입력해 주세요</div>
+  <a id="btnComplete" href="#"><span>입력완료</span></a>
+  <a href="#" class="link" id="btn_later">좌석 먼저 확인하고 나중에 입력하기</a>
+</div>
 <iframe id="oneStopFrame" src="seat.html" width="400" height="300"></iframe>
-<script>setTimeout(() => { document.getElementById('certification').style.display = 'none'; }, 2500);</script>
+<script>
+// 공연 페이지 주소(또는 이 창 주소)의 &cap=IHALOT,IKCSWD : 실제 보안문자 샘플 표시 (멜론처럼 data URL, &capurl=1 이면 파일 주소 그대로)
+//   기본: 2장 이상이면 1.5초 뒤 다음 장으로 바뀌고 4.5초 뒤 통과(사라짐). 보안문자 없으면 2.5초 뒤 통과.
+//   &capmode=submit : 실측과 같이 [입력완료] 때 정답(파일 이름, 대소문자 무시)이면 통과, 아니면 오답 문구가 보이고 이미지는 그대로.
+//                     [새로고침]은 다음 장으로 (오답 문구는 계속 보임). 사용자 흉내 &capuser=ZZZZZZ : 1초 뒤 그 글자로 1번 제출(오답),
+//                     이미지가 바뀌면 1초 뒤 새 정답으로 제출 → 통과. window.capReloads / capSubmits 기록.
+const q = new URLSearchParams(location.search + '&' + ((window.opener && opener.location.search) || '').slice(1));
+const caps = (q.get('cap') || '').split(',').filter(Boolean);
+const img = document.getElementById('captchaImg'), inp = document.getElementById('label-for-captcha');
+const cert = document.getElementById('certification'), err = document.getElementById('errorMessage');
+let cur = 0; window.capReloads = 0; window.capSubmits = 0;
+function show(i) {
+  cur = i; const name = caps[i % caps.length];
+  if (q.get('capurl') === '1') { img.src = 'cap/' + name + '.png'; return; }
+  fetch('cap/' + name + '.png').then(r => r.blob()).then(b => { const f = new FileReader(); f.onload = () => img.src = f.result; f.readAsDataURL(b); });
+}
+if (caps.length) show(0);
+// &framelate=1500 : 실측처럼 예매창이 막 열렸을 때는 보안문자 창·배치도 iframe 이 아직 없음 → 그 시간 뒤에 생김
+//   (2026-12-08: 이 틈에 구역 자동 선택이 목록 1번 차례를 써 버려 2번부터 열던 문제)
+if (+q.get('framelate') > 0) {
+  const fr = document.getElementById('oneStopFrame'), ph = document.createComment('frame');
+  fr.replaceWith(ph); cert.style.display = 'none';
+  setTimeout(() => { ph.replaceWith(fr); cert.style.display = 'block'; }, +q.get('framelate'));
+}
+document.getElementById('btn_later').onclick = e => { e.preventDefault(); window.laterClicks = (window.laterClicks || 0) + 1; cert.style.display = 'none'; };
+if (q.get('capmode') === 'submit') {
+  document.getElementById('btnReload').onclick = () => { window.capReloads++; show(cur + 1); };
+  document.getElementById('btnComplete').onclick = e => {
+    e.preventDefault(); window.capSubmits++;
+    const ok = inp.value.trim().toUpperCase() === caps[cur % caps.length];
+    setTimeout(() => { if (ok) cert.style.display = 'none'; else err.style.display = ''; }, 300);   // 서버 확인 흉내
+  };
+  const wrong = q.get('capuser');
+  if (wrong) {
+    setTimeout(() => { inp.value = wrong; document.getElementById('btnComplete').click(); }, 1000);
+    let seen = null;
+    const t = setInterval(() => {
+      if (seen === null && img.src) seen = img.src;
+      if (window.capReloads > 0 && img.src && img.src !== seen) {
+        clearInterval(t);
+        setTimeout(() => { inp.value = caps[cur % caps.length].toLowerCase(); document.getElementById('btnComplete').click(); }, 1000);
+      }
+    }, 100);
+  }
+  setTimeout(() => { cert.style.display = 'none'; }, 30000);   // 안전장치
+} else {
+  caps.slice(1).forEach((c, i) => setTimeout(() => show(i + 1), 1500 * (i + 1)));
+  setTimeout(() => { cert.style.display = 'none'; }, caps.length ? 4500 : 2500);
+}
+</script>

@@ -1,0 +1,118 @@
+<!doctype html><meta charset="utf-8"><title>fake show (사전 노출)</title>
+<!-- 실제 멜론 공연 페이지(2026-12-04 확인)의 사전 노출 흐름을 흉내 낸다:
+     오픈 6초 전 counterDt 가 정해지고 → 2초 뒤 날짜·[예매하기](data-preopen=Y)가 미리 보이고 →
+     PC 시계가 오픈 시각을 지나면 버튼이 동작 (카운트다운 문구는 1초 타이머가 다음 틱에 지움). ?open=<ms> 로 오픈까지 시간 지정 -->
+<!-- 실제 페이지처럼 열자마자 '예매 안내' 레이어가 뜨고, 닫기 전까지 어두운 배경이 화면(예매하기 포함)을 가린다 -->
+<div id="noticeAlert" class="layerPop noticeAlert" style="position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:10">
+  <div style="background:#fff;width:400px;margin:80px auto;padding:20px"><h3>예매 안내</h3>
+  <a id="noticeAlert_layerpopup_close" href="javascript:;" onclick="document.getElementById('noticeAlert').style.display='none'">닫기</a>
+  <label><input type="checkbox" id="noticeAlert_layerpopup_cookie" onclick="document.getElementById('noticeAlert').remove()"> 오늘 하루 이 창을 열지 않음</label></div>
+</div>
+<input type="hidden" id="tciketProcessBox_counterDt" value="">
+<p id="box_tkt_txt">오픈 예정</p>
+<div id="area"><div id="box_list_date"><ul id="list_date"></ul></div></div>
+<script>
+const q = new URLSearchParams(location.search);
+// ?at=<epoch ms>: 모든 창이 같은 오픈 시각 (실제 사이트처럼) / ?open=<ms>: 이 페이지를 연 뒤 ms 후
+const openAt = q.get('at') ? Math.ceil(+q.get('at') / 1000) * 1000 : Math.ceil((Date.now() + +(q.get('open') || 6000)) / 1000) * 1000;
+const ms = openAt - Date.now();
+const k = new Date(openAt + 9 * 3600e3), p = n => String(n).padStart(2, '0');
+document.getElementById('tciketProcessBox_counterDt').value =
+  `${k.getUTCFullYear()}${p(k.getUTCMonth() + 1)}${p(k.getUTCDate())}${p(k.getUTCHours())}${p(k.getUTCMinutes())}${p(k.getUTCSeconds())}`;
+window.openAt = openAt;
+// ?queue=<ms>: 오픈 뒤 [예매하기]를 누르면 멜론처럼 대기열 레이어(#NetFunnel_Skin_Top)를 띄우고 ms 뒤 예매창(새 창)을 연다
+// 가상 케이스 (2026-12-07, 인기 공연은 대기열이 30분가량 이어질 수 있음):
+//   &stall=<ms>  대기 중간에 순번이 ms 동안 멈춤      &flap=1  대기 중간에 레이어가 1.5초 사라졌다 다시 뜸
+//   &fail=<N>&failmode=none|alert  처음 N번은 대기열이 끝나도 예매창이 안 열림 (none: 레이어만 사라짐 / alert: 안내창)
+//   &late=<ms>  대기열이 끝나고 ms 뒤에야 예매창이 열림      &free=<N>  N번 시도한 뒤부터는 대기열 없이 바로 예매창
+//   날짜를 누르면 실제처럼 회차 목록을 '받아 와서'(기본 30ms, &timedelay=<ms>) 다시 그리고 회차 1개를 자동으로 고른다(.item_time.on).
+//   [예매하기]는 실제 코드처럼 '.item_time.on'이 없으면 '공연 날짜와 시간을 선택해주세요.' 안내창. 누를 때 고른 회차의 날짜를 window.bookedDay 에.
+//   &stale=<n>  처음부터 n번째 날 회차가 골라져 있음(날짜를 바꾼 직후 이전 회차가 남아 있는 상황 — 다른 날짜로 예매될 위험)
+//   &times=<n>  회차 n개 (2개 이상이면 자동 선택 없음 — 회차 버튼을 눌러야 함). 누른 회차는 window.bookedTime
+//   &login=1  로그인 안 된 창처럼 [예매하기]가 로그인 페이지로 넘어감
+//   &blocktitle=<문구>  대기 중 제목이 바뀜 (NetFunnel 차단·재시도 안내 흉내)
+const queueMs = +(q.get('queue') || 0), stallMs = +(q.get('stall') || 0), flap = q.get('flap') === '1';
+// 시도 횟수·실패 남은 횟수는 다시 불러와도 이어지게 (실제로는 서버 쪽 상태)
+const ss = (k, v) => { try { if (v === undefined) return sessionStorage.getItem(k); sessionStorage.setItem(k, v); } catch (e) { return null; } };
+let failLeft = ss('failLeft') !== null ? +ss('failLeft') : +(q.get('fail') || 0);
+const failMode = q.get('failmode') || 'none', blockTitle = q.get('blocktitle');
+const lateMs = +(q.get('late') || 0), freeAfter = q.get('free') === null ? Infinity : +q.get('free');
+window.attempts = +(ss('attempts') || 0);
+const timeDelay = q.get('timedelay') === null ? 30 : +q.get('timedelay');
+const DAYS = ['20270101', '20270102'];
+const nTimes = +(q.get('times') || 1);
+document.addEventListener('click', e => {   // 회차 버튼 → 그 회차만 .on
+  const li = e.target.closest && e.target.closest('#list_time .item_time');
+  if (!li) return;
+  window.timeClicks = (window.timeClicks || 0) + 1;
+  document.querySelectorAll('#list_time .item_time').forEach(x => x.classList.toggle('on', x === li));
+});
+window.blocked = 0; window.bookedDay = null;
+function pickDate(i) {
+  window.picked = i;
+  setTimeout(() => {   // 서버에서 회차 목록을 받아 다시 그림 → 회차가 1개면 자동 선택
+    // &times=<n>: 회차 n개 (2개 이상이면 실제처럼 자동으로 고르지 않음 — 회차 버튼을 눌러야 .on)
+    document.getElementById('list_time').innerHTML = Array.from({length: nTimes}, (_, k) =>
+      `<li class="item_time${nTimes === 1 ? ' on' : ''}" data-perfday="${DAYS[i]}"><button type="button">${k + 1}회 ${18 + k}:00</button></li>`).join('');
+    window.timeClicks = window.timeClicks || 0;
+  }, timeDelay);
+}
+function reserve() {
+  if (Date.now() < window.openAt) { alert('티켓 오픈 전입니다'); return; }
+  const sel = document.querySelector('.item_time.on');
+  if (!sel) { window.blocked++; alert('공연 날짜와 시간을 선택해주세요.'); return; }
+  window.bookedDay = sel.getAttribute('data-perfday');
+  window.bookedTime = sel.textContent.trim();
+  // 실측 2026-12-07 18시: 예매하기를 누르면 공연 소개 확인창(confirm) → 확인하면 바로 예매창. 다시 누르면 예매창이 또 열림
+  if (q.get('confirm') === '1' && !confirm('랩록 밴드의 단독 공연')) return;
+  window.reserveCalls = (window.reserveCalls || 0) + 1;
+  window.attempts++; ss('attempts', window.attempts);
+  if (q.get('login') === '1') { location.href = 'login.html?returnUrl=' + encodeURIComponent(location.href); return; }   // 로그인 안 된 창 (실측: 0.004초 만에 로그인 페이지)
+  if (!queueMs || window.attempts > freeAfter) { window.open('booking.html', 'bk', 'width=800,height=600'); return; }
+  if (document.getElementById('NetFunnel_Skin_Top')) return;   // 이미 대기 중
+  const total = queueMs + stallMs;
+  document.body.insertAdjacentHTML('beforeend',
+    `<div class="layerPop standbyState" id="NetFunnel_Skin_Top" style="display:block;width:500px;position:fixed;top:100px;left:100px;background:#fff;border:1px solid #999;z-index:20">
+       <h3 id="NetFunnel_Title">접속 대기 중</h3>
+       <div class="state_num">내 대기순서 <strong id="NetFunnel_Loading_Popup_Count">${Math.ceil(queueMs / 500)}</strong>번째</div>
+       <div class="state_time">뒤에 <span id="NetFunnel_Loading_Popup_NextCnt">1234</span>명 / <span id="NetFunnel_Loading_Popup_TimeLeft">${Math.ceil(total / 1000)}초</span> 소요 예상</div></div>`);
+  const sk = document.getElementById('NetFunnel_Skin_Top');
+  const t0 = Date.now();
+  let flapped = false, titled = false;
+  const iv = setInterval(() => {
+    const el = Date.now() - t0;
+    // 순번은 처음 절반 동안 줄고, stall 동안 멈췄다가, 나머지 동안 다시 준다
+    const moving = el < queueMs / 2 ? el : el < queueMs / 2 + stallMs ? queueMs / 2 : el - stallMs;
+    const left = queueMs - moving;
+    document.getElementById('NetFunnel_Loading_Popup_Count').textContent = Math.max(1, Math.ceil(left / 500));
+    document.getElementById('NetFunnel_Loading_Popup_TimeLeft').textContent = Math.max(0, Math.ceil((total - el) / 1000)) + '초';
+    if (flap && !flapped && el > total * 0.6) { flapped = true; sk.style.display = 'none'; setTimeout(() => { sk.style.display = 'block'; }, 1500); }
+    if (blockTitle && !titled && el > total * 0.3) { titled = true; document.getElementById('NetFunnel_Title').textContent = blockTitle; }
+    if (el >= total) {
+      clearInterval(iv);
+      sk.remove();
+      if (failLeft > 0) {
+        failLeft--; ss('failLeft', failLeft);
+        if (failMode === 'alert') setTimeout(() => alert('접속자가 많아 잠시 후 다시 시도해 주세요.'), 50);
+        return;   // 예매창이 열리지 않음
+      }
+      setTimeout(() => window.open('booking.html', 'bk', 'width=800,height=600'), lateMs);
+    }
+  }, 250);
+}
+setTimeout(() => {   // 사전 노출
+  document.getElementById('list_date').innerHTML =
+    '<li class="item_date" data-perfday="20270101" onclick="pickDate(0)">D1</li><li class="item_date" data-perfday="20270102" onclick="pickDate(1)">D2</li>';
+  document.getElementById('area').insertAdjacentHTML('beforeend',
+    `<div id="section_time"><div class="box_type_list"><ul id="list_time">${q.get('stale') ? `<li class="item_time on" data-perfday="${DAYS[+q.get('stale') - 1]}">1회 20:00</li>` : ''}</ul></div></div>
+     <button id="ticketReservation_Btn" data-preopen="Y"
+       onclick="reserve()">예매하기</button>`);
+  window.preexposedAt = Date.now();
+}, Math.max(0, ms - 4000));
+const t = document.getElementById('box_tkt_txt');
+const timer = setInterval(() => {   // 멜론처럼 1초 간격 카운트다운 (PC 시계 기준)
+  const left = openAt - Date.now();
+  if (left > 0) { t.className = 'txt_left'; t.textContent = `오픈까지 ${Math.ceil(left / 1000)}초`; }
+  else { t.className = ''; t.textContent = ''; window.textClearedAt = Date.now(); clearInterval(timer); }
+}, 1000);
+</script>

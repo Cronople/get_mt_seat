@@ -3,7 +3,7 @@
 예매 보조 모드로 전환하면서 원본을 지우지 않고 전체를 주석 처리했다 (docs/DECISIONS.md 참고).
 비활성화된 기능: 보안문자 OCR 모델 로드·자동 입력, 예매하기 자동 클릭, 구역 순회·좌석 자동 클릭,
 자동 결제, headless 실행. 현재 실행 흐름은 app/core/assist.py 이다.
-이 파일과 ticketSearch.py · ticketPay.py 및 저장소 루트의 ocr/ (보안문자 OCR) 는 어디에서도 import 하지 않는다.
+이 파일과 ticketSearch.py · ticketPay.py 및 같은 폴더의 recognize_word.py · fixed6/ (보안문자 OCR) 는 어디에서도 import 하지 않는다.
 """
 # import argparse
 # import time
@@ -44,7 +44,7 @@
 #     printL(args.log, f"\n시작 시간: {time.ctime()}\n", 4)
 #
 #     if presetData['device'] != 'hand':
-#         from mmocr_fixed.inference_word import preload_inferencer
+#         from .recognize_word import preload_inferencer  # (원본: from mmocr_fixed.inference_word ...; 2026-12-07 fixed6 로 교체, 테스트에서만 검증)
 #
 #     chrome_options = Options()
 #     user_agent=f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36"

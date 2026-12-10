@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>stepTicket</title>
+<body>
+<!-- 가격선택 (2026-12-08 사용자 기록 214232 stepTicket.htm 구조): 등급 h4 + 기본가(dt.base_pr) 매수 select + 할인 select,
+     #seatGrade<등급>_tot = 고른 좌석 수, _sel = 선택 매수. [다음] #nextPayment: 매수가 맞으면 stepDelvy.html, 아니면 안내창 -->
+<div class="section_onestop"><div class="wrap_select">
+  <ul class="list_step"><li><a class="btn_o_menu btn_o_menu01">좌석선택</a></li><li><a class="btn_o_menu btn_o_menu02 on">가격선택</a></li><li><a class="btn_o_menu btn_o_menu03">배송/결제</a></li></ul>
+  <h3 class="select_tit">티켓가격</h3>
+  <div id="partTicketType" class="box_cont box_ticket"></div>
+  <a href="#" class="btnOne" id="nextPayment">다음<em class="one_arr next_ar">다음</em></a>
+</div></div>
+<script>
+const picked = parseInt(sessionStorage.getItem('gmsPicked') || '1', 10);
+const G = '10027';
+document.getElementById('partTicketType').innerHTML =
+  `<h4><strong class="tit_ticket">S</strong><span class="txt"><span class="txt_seat_grade_tot"><span id="seatGrade${G}_tot">${picked}</span>매중 </span><em id="seatGrade${G}_sel">0</em>매 선택</span></h4>
+   <div class="list_ticket DP0020"><dl><dt class="tit_tk base_pr">기본가</dt><dd class="price">132,000원</dd><dd class="price wrap_sel">
+     <select id="volume_${G}_10067" class="sel_cate selectSeatGrade selectSeatGrade_${G} selectDcType_DP0020_null_null" onchange="sltTicket(this)">
+       ${[...Array(picked + 1).keys()].map(n => `<option value="${n}">${n}매</option>`).join('')}</select></dd></dl></div>
+   <div class="list_ticket DP0006"><dl><dt class="tit_tk">국가유공자</dt><dd class="price">118,800원</dd><dd class="price wrap_sel">
+     <select id="volume_${G}_11548" class="sel_cate selectSeatGrade selectSeatGrade_${G} selectDcType_DP0006_null_" onchange="sltTicket(this)">
+       ${[...Array(picked + 1).keys()].map(n => `<option value="${n}">${n}매</option>`).join('')}</select></dd></dl></div>`;
+window.sltTicket = () => {
+  const sum = [...document.querySelectorAll('.selectSeatGrade_' + G)].reduce((a, s) => a + parseInt(s.value, 10), 0);
+  document.getElementById('seatGrade' + G + '_sel').textContent = sum;
+};
+document.getElementById('nextPayment').onclick = e => {
+  e.preventDefault();
+  const sel = parseInt(document.getElementById('seatGrade' + G + '_sel').textContent, 10);
+  top.gmsPay = Object.assign(top.gmsPay || {}, {ticketSel: sel});
+  if (sel !== picked) { alert('선택하신 좌석 수와 티켓 매수가 일치하지 않습니다.'); return; }
+  location.href = 'stepDelvy.html';
+};
+</script>

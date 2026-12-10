@@ -54,3 +54,19 @@ def test_shortcut_icons_and_existing(tmp_path):
     assert f"Icon={shortcuts.ICON['linux']}" in entry
     assert "CFBundleIconFile" in shortcuts.mac_bundle_files(tmp_path)["Contents/Info.plist"]
     assert shortcuts.existing(tmp_path) == []
+
+
+def test_environments_layout_and_os_scripts():
+    """2026-12-08: pyproject.toml·uv.lock 은 environments/, install·run 스크립트는 OS 이름이 앞에 (windows_/mac_/linux_)."""
+    from app import setup_env
+    from app.paths import ENV_DIR, ROOT
+    assert (ENV_DIR / "pyproject.toml").exists() and (ENV_DIR / "uv.lock").exists()
+    assert not (ROOT / "pyproject.toml").exists() and not (ROOT / "uv.lock").exists()
+    assert setup_env.uv_sync_command()[-2:] == ["--project", str(ENV_DIR)]
+    for os_name, ext in (("windows", "bat"), ("mac", "command"), ("linux", "sh")):
+        for kind in ("install", "run"):
+            f = ROOT / f"{os_name}_{kind}.{ext}"
+            assert f.exists(), f
+            assert "--project environments" in f.read_text(encoding="utf-8"), f
+    assert not any((ROOT / n).exists() for n in ("install.bat", "run.bat", "install.sh", "run.sh", "install.command", "run.command"))
+    assert "--project environments" in shortcuts.launch_shell_command()

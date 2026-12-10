@@ -1,0 +1,13 @@
+{
+  "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  "num_chars": 6,
+  "input": {
+    "height": 48,
+    "width": 168,
+    "channels": 1,
+    "range": "0-255",
+    "background": "white",
+    "resize": "cv2.INTER_AREA"
+  },
+  "source_ckpt": "v2e1d2_s2 (exp_1207, enc_layers=1, dec_layers=2)"
+}

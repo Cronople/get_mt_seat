@@ -10,7 +10,6 @@ data/
 logs/
 *_run.bat
 
-# 비활성(주석 처리)된 기존 OCR 기능의 대용량 파일
-ocr/mmocr_fixed/save/
+# 비활성(주석 처리)된 기존 OCR 기능의 대용량 파일 (fixed6.onnx 는 7.9MB 라 저장소에 포함)
 img/
 gpu/

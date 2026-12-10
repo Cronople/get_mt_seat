@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>카카오계정</title>
+<!-- 실제 화면 구조(2026-12-07): #loginId--1, #password--2, 숨긴 체크박스 input#saveSignedIn--4[name=saveSignedIn] + label#label-saveSignedIn,
+     button.btn_g.highlight.submit. 점검용으로 입력 시각·글자 수·체크 여부를 localStorage 에 남긴다.
+     ?quiz=auto|manual : [로그인] 뒤 보안 확인 문제(사용자가 품). auto=풀면 카카오가 스스로 로그인을 이어감, manual=입력 화면에 머묾 -->
+<input id="loginId--1" class="tf_g"><input id="password--2" type="password" class="tf_g">
+<span><input type="checkbox" id="saveSignedIn--4" name="saveSignedIn" style="position:absolute;opacity:0;width:1px;height:1px">
+<label class="lab_choice" for="saveSignedIn--4" id="label-saveSignedIn">간편로그인 정보 저장</label></span>
+<button type="submit" class="btn_g highlight submit" onclick="submitLogin()">로그인</button>
+<div id="quiz" style="display:none;position:fixed;inset:0;background:#222;color:#fff">
+  <p>안전한 서비스 이용을 위해 아래 문제에 답해 주세요.</p>
+  <button id="quizSolve" onclick="solved()">(가짜) 정답 입력</button><button class="btn_g">닫기</button>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const t0 = Date.now();
+let keys = 0, firstKey = null;
+document.addEventListener('input', () => { keys++; if (firstKey === null) firstKey = Date.now(); });
+let quizShown = +(sessionStorage.getItem('quizShown') || 0);
+function submitLogin() {
+  localStorage.setItem('kakaoForm', JSON.stringify({delay: firstKey === null ? null : firstKey - t0, keys: keys,
+    idLen: document.getElementById('loginId--1').value.length, pwLen: document.getElementById('password--2').value.length,
+    save: document.getElementById('saveSignedIn--4').checked, submits: (JSON.parse(localStorage.getItem('kakaoForm') || '{}').submits || 0) + 1}));
+  if (q.get('quiz') && !quizShown) { quizShown = 1; sessionStorage.setItem('quizShown', '1'); document.getElementById('quiz').style.display = 'block'; return; }
+  location.href = 'confirm.html';
+}
+function solved() {
+  document.getElementById('quiz').style.display = 'none';
+  if (q.get('quiz') === 'auto') location.href = 'confirm.html';
+}
+</script>

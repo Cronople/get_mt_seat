@@ -12,6 +12,7 @@ import os
 import secrets
 import socket
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -19,6 +20,7 @@ import webbrowser
 from pathlib import Path
 from typing import Optional
 
+from .. import clock_sync
 from ..logging_setup import setup_logging
 from ..paths import DATA_DIR, LOGS_DIR, SERVER_FILE
 from .security import LocalGuard
@@ -99,6 +101,11 @@ def serve(start_path: str = "/") -> int:
 
     def on_startup():
         _write_server_file(port, token)
+        # PC 시계 상시 맞추기가 켜져 있으면 런처가 켜지자마자 도우미 시작 (2026-12-08 사용자 요청). 확인창 때문에 따로
+        if clock_sync.load_settings(DATA_DIR)["clock_auto"]:
+            threading.Thread(target=lambda: log.info("PC 시계 상시 맞추기 도우미: %s",
+                                                     clock_sync.start_agent(DATA_DIR, os.getpid())),
+                             name="clock-agent", daemon=True).start()
         print(f"LAUNCHER_URL={entry}", flush=True)
         print("런처가 브라우저에서 열립니다. 이 창을 닫으면 런처가 종료됩니다.", flush=True)
         if not no_browser:

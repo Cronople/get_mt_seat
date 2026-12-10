@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><title>fake show (카카오 로그인용)</title>
+<!-- 가짜 카카오 로그인 흐름 (2026-12-07 실제 화면 순서): 공연 페이지 [로그인] → accounts.melon.com 로그인 방식 선택 → 카카오 아이디·비밀번호
+     → '카카오계정 로그인 확인'(휴대폰 승인을 늦게 한 경우: 저절로 안 넘어가고 [확인]을 눌러야 함) → '멜론에 로그인합니다' [계속하기] → 공연 페이지.
+     주소에 실제 호스트 이름을 경로로 넣어 제품 코드의 주소 판단(accounts.kakao.com 등)을 그대로 탄다. -->
+<a id="global_top_ticketLogin_Button" href="javascript:;" onclick="location.href='../accounts.melon.com/login.html' + location.search" style="display:none">로그인</a>
+<div id="area">예매 오픈 전</div>
+<script>
+// 실제처럼: 날짜를 누르면 30ms 뒤 회차 목록을 다시 그리고 회차 1개를 자동 선택 (.item_time.on, data-perfday)
+function pickDate(i) { window.picked = i; const d = ['20270101', '20270102'][i];
+  setTimeout(() => { document.getElementById('list_time').innerHTML = `<li class="item_time on" data-perfday="${d}">1회 20:00</li>`; }, 30); }
+</script>
+<script>
+if (!localStorage.getItem('kakaoLogged')) document.getElementById('global_top_ticketLogin_Button').style.display = 'inline';
+setTimeout(() => {
+  document.getElementById('area').innerHTML = `
+    <ul id="box_list_date"><li class="item_date" data-perfday="20270101" onclick="pickDate(0)">D1</li><li class="item_date" data-perfday="20270102" onclick="pickDate(1)">D2</li></ul>
+    <div id="section_time"><div class="box_type_list"><ul id="list_time"></ul></div></div>
+    <button id="ticketReservation_Btn" onclick="window.open('../booking.html','bk','width=800,height=600')">예매하기</button>`;
+}, 3000);
+</script>

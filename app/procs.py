@@ -24,7 +24,7 @@ log = logging.getLogger(__name__)
 STOP_GRACE = 3.0
 MAX_LINES = 5000
 
-STAGE_RE = re.compile(r"\[단계 (\d)/5\] (.+?)\s*$")  # app/core/assist.py AssistFlow.stage 가 남기는 줄
+STAGE_RE = re.compile(r"\[단계 (\d+)/\d+\] (.+?)\s*$")  # app/core/assist.py AssistFlow.stage 가 남기는 줄
 
 IDLE, RUNNING, STOPPING, DONE, ERROR = "idle", "running", "stopping", "done", "error"
 STATE_TEXT = {IDLE: "대기", RUNNING: "실행 중", STOPPING: "중지 중", DONE: "종료됨", ERROR: "오류로 종료"}
@@ -40,7 +40,7 @@ class Run:
     returncode: Optional[int] = None
     stop_requested: bool = False
     started_at: Optional[float] = None   # time.time()
-    stage: int = 0                       # 0: 아직 없음, 1~5: 진행 단계
+    stage: int = 0                       # 0: 아직 없음, 1~8: 진행 단계 (app/core/assist.py STAGES)
     stage_text: str = ""
     stage_at: Optional[float] = None
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -113,7 +113,8 @@ class RunManager:
         run.returncode = code
         if run.stop_requested:
             run.state = DONE
-            run.add("===== 중지됨 (크롬 창은 열린 채로 남아 있습니다) =====")
+            run.add("===== 중지됨 (크롬 창은 열린 채로 남아 있습니다 - [시작]하면 지금 화면에서 이어서 진행, "
+                    "[크롬 닫기]로 닫을 수 있음) =====")
         elif code == 0:
             run.state = DONE
             run.add("===== 종료 =====")

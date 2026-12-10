@@ -3,7 +3,7 @@ import sys
 import textwrap
 import time
 
-from app.procs import DONE, ERROR, RunManager
+from app.procs import DONE, ERROR, RUNNING, STOPPING, RunManager
 
 GRACEFUL = textwrap.dedent("""
     import threading, time, logging, sys
@@ -75,19 +75,39 @@ def test_stage_lines_update_run_state():
     r = Run("x")
     r.add("13:00:00 [INFO] 준비 완료")
     assert r.stage == 0
-    r.add("13:00:01 [INFO] [단계 2/5] 오픈 감지")
-    assert (r.stage, r.stage_text) == (2, "오픈 감지") and r.stage_at
-    r.add("13:00:09 [INFO] [단계 4/5] 보안문자")
-    assert (r.stage, r.stage_text) == (4, "보안문자")
+    r.add("13:00:01 [INFO] [단계 2/8] 오픈 대기")
+    assert (r.stage, r.stage_text) == (2, "오픈 대기") and r.stage_at
+    r.add("13:00:09 [INFO] [단계 5/8] 보안문자")
+    assert (r.stage, r.stage_text) == (5, "보안문자")
 
 
 def test_launcher_log_parsing():
     from app.web.pages import parse_line
-    e = parse_line("13:00:01 [INFO] [단계 2/5] 오픈 감지", None)
-    assert (e.tm, e.lv, e.msg) == ("13:00:01", "ok", "단계 2/5 · 오픈 감지")
+    e = parse_line("13:00:01 [INFO] [단계 2/8] 오픈 대기", None)
+    assert (e.tm, e.lv, e.msg) == ("13:00:01", "ok", "단계 2/8 · 오픈 대기")
     w = parse_line("13:00:02 [WARNING] 날짜 자동 선택 실패", e)
     assert w.lv == "w"
     cont = parse_line("Traceback (most recent call last):", w)
     assert cont.tm == "" and cont.lv == "w"
     end = parse_line("===== 오류로 종료 (코드 1) =====", None)
     assert end.lv == "e" and end.msg.startswith("오류로 종료")
+
+
+def test_profile_lamp_colors():
+    """프로필 표시등 (2026-12-08): 초록 정상 · 노랑 대기 · 주황 직접 · 빨강 중지(크롬 켜짐) · 회색 중지(크롬 꺼짐) · 파랑 완료."""
+    from app.web.pages import lamp_of
+
+    class R:
+        def __init__(self, stage=0, text="", alive=True, state=RUNNING):
+            self.stage, self.stage_text, self.alive, self.state = stage, text, alive, state
+
+    assert lamp_of(R(1, "접속·로그인"), False) == "green"
+    assert lamp_of(R(4, "날짜 선택·예매진입"), False) == "green"
+    assert lamp_of(R(2, "오픈 대기"), False) == "yellow" and lamp_of(R(3, "입장 대기열"), False) == "yellow"
+    assert lamp_of(R(1, "카카오 인증"), False) == "orange"
+    assert all(lamp_of(R(n, "x"), False) == "orange" for n in (5, 6, 7))
+    assert lamp_of(R(8, "완료"), True) == "blue" and lamp_of(R(8, "완료", alive=False, state=DONE), False) == "blue"
+    assert lamp_of(R(6, "좌석 탐색", alive=False, state=DONE), True) == "red"
+    assert lamp_of(R(6, "좌석 탐색", alive=False, state=DONE), False) == "gray"
+    assert lamp_of(None, True) == "red" and lamp_of(None, False) == "gray"
+    assert lamp_of(R(5, "보안문자", state=STOPPING), True) == "red"

@@ -27,8 +27,11 @@ from pydantic import ValidationError
 from .. import __version__, setup_env, shortcuts
 from .. import zones as zones_mod
 from ..config import Profile, ProfileError, ProfileStore, migrate_legacy_dir
+from ..config.model import Zone
 from ..notify import Notifier
-from ..paths import DATA_DIR, LEGACY_DATA_DIR, LOGS_DIR, ROOT, profile_log_dir
+from .. import chrome_proc, clock_sync
+from ..paths import (DATA_DIR, LEGACY_DATA_DIR, LOGS_DIR, ROOT, captcha_answer_file, captcha_image_file, chrome_profile_dir,
+                     kakao_confirm_flag, profile_log_dir)
 from ..procs import DONE, ERROR, IDLE, RUNNING, STOPPING, RunManager
 
 log = logging.getLogger("web.pages")
@@ -37,17 +40,34 @@ ORDINALS = ["첫째", "둘째", "셋째", "넷째", "다섯째", "여섯째", "�
             "열한째", "열두째", "열셋째", "열넷째", "열다섯째"]
 DATE_CUSTOM = -2
 DATE_OPTIONS = {0: "첫째 날", 1: "둘째 날", 2: "셋째 날", DATE_CUSTOM: "직접 입력…"}
+SEAT_COUNT_OPTIONS = {1: "미선택 (1석)", 2: "2석", 3: "3석", 4: "4석"}   # 2026-12-08
+PAY_METHODS = ["무통장 입금", "카카오페이 머니", "카카오페이 카드"]   # 결제 수단 (2026-12-08)
+GRADE_CUSTOM = -2   # 좌석 등급: 4등급부터 직접 (2026-12-08)
+GRADE_OPTIONS = {0: "1등급 (예: VIP석)", 1: "2등급 (예: 일반석)", 2: "3등급 (예: 시야제한석)", GRADE_CUSTOM: "직접 입력…"}
+TIME_AUTO = -1   # 회차 자동 (None) — 선택 상자는 None 값을 다루기 번거로워 -1로
+TIME_OPTIONS = {TIME_AUTO: "자동 (1개일 때)", 0: "첫째 회차", 1: "둘째 회차", 2: "셋째 회차", 3: "넷째 회차", 4: "다섯째 회차"}
 MELON_HOME = "https://ticket.melon.com/"
+
+
+def zone_tag(grade: int, name: str) -> str:
+    return f"{zones_mod.grade_label(grade, True)} · {name or '구역 없음'}"
 
 
 def day_label(i: Optional[int]) -> str:
     if i is None:
         return "날짜 직접"
     return f"{ORDINALS[i]} 날" if 0 <= i < len(ORDINALS) else f"{i + 1}번째 날"
-STAGE_NAMES = ["접속·로그인", "오픈 감지", "날짜 선택", "예매하기·보안문자", "좌석·결제"]
-STAGE_TITLE = {"접속·로그인": "공연 페이지에 접속해 로그인하는 중", "오픈 감지": "예매 오픈을 기다리는 중",
-               "날짜 선택": "날짜를 선택하는 중", "예매하기": "크롬에서 예매하기를 누르세요",
-               "보안문자": "보안문자를 입력하세요", "좌석·결제": "좌석을 고르고 결제를 진행하세요"}
+# 실행 단계 (2026-12-08 사용자 결정 8단계 — app/core/assist.py STAGES 와 같은 순서)
+STAGE_NAMES = ["접속·로그인", "오픈 대기", "입장 대기열", "날짜 선택·예매진입", "보안문자", "좌석 탐색", "결제", "완료"]
+STAGE_ME = {5, 6, 7}       # 사용자가 직접 할 차례 (주황)
+STAGE_WAIT = {2, 3}        # 기다리는 중 (노랑)
+STAGE_TITLE = {"접속·로그인": "공연 페이지에 접속해 로그인하는 중", "오픈 대기": "예매 오픈을 기다리는 중",
+               "날짜 선택·예매진입": "날짜를 고르고 예매창이 열리길 기다리는 중",
+               "보안문자": "보안문자를 입력하세요", "좌석 탐색": "좌석을 고르고 [좌석 선택 완료]를 누르세요",
+               "결제": "가격·할인을 고르고 결제를 진행하세요", "완료": "예매 완료 문구가 보입니다 - 예매 내역을 확인하세요",
+               "입장 대기열": "대기열에서 기다리는 중 - 차례가 되면 예매창이 열립니다",
+               "카카오 인증": "휴대폰 카카오톡에서 로그인을 승인하세요",
+               "카카오 보안 확인": "크롬 창에서 카카오 보안 확인 문제를 직접 풀어 주세요"}
 LOG_RE = re.compile(r"^(\d\d:\d\d:\d\d) \[(\w+)\] (.*)$")
 LV_RANK = {"d": 0, "i": 1, "ok": 1, "w": 2, "e": 3}
 LOG_FILTERS = {1: "모두", 2: "경고·오류", 3: "오류"}
@@ -222,11 +242,14 @@ def install_page(view_cls: str = "") -> None:
 
 
 async def alert(title: str, text: str = "", buttons: Optional[Dict[str, str]] = None, icon: str = "confirmation_number",
-                ask: Optional[str] = None, value: str = "") -> Optional[str]:
+                ask: Optional[str] = None, value: str = "", persistent: bool = False) -> Optional[str]:
     """macOS 알림창. buttons: {키: 글자} — 첫 키가 기본(파랑), 'cancel' 은 회색, 'danger:' 로 시작하는 키는 빨강.
     ask 가 있으면 입력칸을 보여 주고 확인 시 입력값을 돌려준다."""
     buttons = buttons or {"ok": "확인"}
-    with ui.dialog() as d, ui.card().classes("alert"):
+    d = ui.dialog()
+    if persistent:   # 바깥 클릭·Esc 로 닫히지 않음 (버튼으로만)
+        d.props("persistent")
+    with d, ui.card().classes("alert"):
         with E("div", "appicon"):
             ui.icon(icon)
         T(title, "h3")
@@ -280,12 +303,34 @@ def parse_line(line: str, prev: Optional[LogEntry]) -> LogEntry:
         lv = {"DEBUG": "d", "INFO": "i", "WARNING": "w", "ERROR": "e", "CRITICAL": "e"}.get(lvname, "i")
         if lv == "i" and msg.startswith("[단계 "):
             lv = "ok"
-            msg = re.sub(r"^\[단계 (\d)/5\] ", r"단계 \1/5 · ", msg)
+            msg = re.sub(r"^\[단계 (\d+)/(\d+)\] ", r"단계 \1/\2 · ", msg)
         return LogEntry(tm, lv, msg)
     if line.startswith("====="):
         lv = "e" if "오류" in line else "ok"
         return LogEntry(time.strftime("%H:%M:%S"), lv, line.strip("= ").strip())
     return LogEntry("", prev.lv if prev else "i", line)  # traceback 등 이어지는 줄
+
+
+# 프로필 표시등 (2026-12-08 사용자 결정): 정상 작동 초록 · 대기 중 노랑 · 사용자 행동 필요 주황 ·
+# 중지(크롬 창 켜짐) 빨강 · 중지(크롬 창 꺼짐) 회색 · 절차 완료 파랑
+LAMP_TEXT = {"green": "정상 작동", "yellow": "대기 중", "orange": "직접 할 차례", "red": "중지 · 크롬 열림",
+             "gray": "중지", "blue": "완료"}
+USER_TEXTS = ("카카오 인증", "카카오 보안 확인")
+
+
+def lamp_of(run, chrome_open: bool) -> str:
+    """실행 상태(+크롬이 남아 있는지) → 표시등 색."""
+    if run is not None and run.stage == 8:
+        return "blue"
+    if run is not None and run.alive:
+        if run.state == STOPPING:
+            return "red"
+        if run.stage_text in USER_TEXTS or run.stage in STAGE_ME:
+            return "orange"
+        if run.stage in STAGE_WAIT:
+            return "yellow"
+        return "green"
+    return "red" if chrome_open else "gray"
 
 
 # ============================================================ 런처
@@ -312,6 +357,11 @@ class LauncherPage:
         self.nudges: List[ui.element] = []
         self.zones: List[dict] = []
         self._pick: dict = {"start": None, "toward": None, "exclude": []}
+        self._closing: Dict[str, str] = {}   # 프로필 → 'closing'(정상 종료 중) / 'stuck'(안 닫힘) — 버튼이 [강제 종료]
+        self._requiring = False   # 프로필 0개 → 만들기 창을 띄운 중
+        self._chrome_open: set = set()   # 크롬이 떠 있는 프로필 (몇 초마다 확인 — 중지 뒤에도 남은 창 표시)
+        self._scanning = False
+        self._saved_snap: Optional[dict] = None   # 마지막 저장 상태 (되돌리면 [저장]이 꺼지도록 비교)
         self.fields: Dict[str, ui.element] = {}
         self.test_meta: Dict[str, ui.label] = {}
 
@@ -396,6 +446,8 @@ class LauncherPage:
                 T("설치·환경")
         ui.keyboard(on_key=self._on_key, ignore=[])
         ui.timer(0.5, self.tick)
+        ui.timer(3.0, self._scan_chrome)
+        ui.timer(0.1, self._scan_chrome, once=True)
         self.refresh_list()
         for n in self.nudges:
             n.set_visibility(False)
@@ -537,9 +589,43 @@ class LauncherPage:
                     sel = f("date_index", ui.select(DATE_OPTIONS, value=0).props(
                         "borderless dense options-dense popup-content-class=gms-pop").classes("popup"))
                     self.date_custom.bind_visibility_from(sel, "value", lambda v: v == DATE_CUSTOM)
+                with self._row():
+                    T("좌석 수", "span", "k")
+                    E("span", "grow")
+                    seat_sel = f("seat_count", ui.select(SEAT_COUNT_OPTIONS, value=1).props(
+                        "borderless dense options-dense popup-content-class=gms-pop").classes("popup"))
+                with self._row() as self.adj_row:
+                    T("연석 (가로로 붙은 좌석)", "span", "name")
+                    E("span", "grow")
+                    f("adjacent", ui.switch().classes("ios"))
+                self.adj_row.bind_visibility_from(seat_sel, "value", lambda v: (v or 1) >= 2)
+                with self._row():
+                    T("회차", "span", "k")
+                    E("span", "grow")
+                    f("time_index", ui.select(TIME_OPTIONS, value=TIME_AUTO).props(
+                        "borderless dense options-dense popup-content-class=gms-pop").classes("popup"))
             T("주소를 비워 두면 [사이트 열기]는 멜론티켓 홈으로 갑니다.\n"
-              "예매가 열리면 위에서부터 이 순서의 날짜를 선택합니다. 고르지 않으면 첫째 날, 넷째 날부터는 [직접 입력].",
+              "예매가 열리면 위에서부터 이 순서의 날짜를 선택합니다. 고르지 않으면 첫째 날, 넷째 날부터는 [직접 입력].\n"
+              "회차가 여러 개인 날은 사이트가 회차를 고르지 않습니다 — [회차]를 정해 두면 날짜와 함께 그 회차를 누릅니다.\n"
+              "좌석 수: 자동 좌석 선택이 고를 좌석 수(미선택 = 1석). 2석 이상이면 연석을 켜면 같은 줄에 가로로 붙은 좌석만 고릅니다.",
               "p", "note")
+
+        # 결제 (2026-12-08 사용자 요청): 결제 수단 1·2순위
+        self.sec_pay, self.peek_pay, _ = self._section("결제", False)
+        with self.sec_pay:
+            with E("div", "grp"):
+                with self._row():
+                    T("결제 수단 1순위", "span", "k")
+                    E("span", "grow")
+                    f("pay_method_1", ui.select(PAY_METHODS, value="무통장 입금").props(
+                        "borderless dense options-dense popup-content-class=gms-pop").classes("popup"))
+                with self._row():
+                    T("결제 수단 2순위", "span", "k")
+                    E("span", "grow")
+                    f("pay_method_2", ui.select(["없음"] + PAY_METHODS, value="카카오페이 머니").props(
+                        "borderless dense options-dense popup-content-class=gms-pop").classes("popup"))
+            T("결제 단계에서 1순위 수단이 안 되면(비활성) 2순위를 고릅니다. 무통장 입금은 입금 은행 하나은행·현금영수증 미발행, "
+              "카카오페이는 '다른 결제 수단'을 펼친 뒤 고릅니다. 고급의 '테스트: 결제 단계 자동 진행'을 켰을 때 씁니다.", "p", "note")
 
         # 알림 — 종류별 스위치, 켜면 아래 입력이 펼쳐짐
         self.sec_noti, self.peek_noti, _ = self._section("알림", False)
@@ -578,6 +664,11 @@ class LauncherPage:
         self.sec_adv, self.peek_adv, _ = self._section("고급", False)
         with self.sec_adv:
             with E("div", "grp"):
+                with self._row():
+                    T("오픈 감지 방식", "span", "k")
+                    E("span", "grow")
+                    watch = f("open_watch", ui.select({"즉시": "즉시 (권장)", "간격": "간격마다 확인"}, value="즉시").props(
+                        "borderless dense options-dense").classes("popup"))
                 for key, label, val, mn, mx, step, fmt in (
                     ("open_check_interval", "오픈 감지 간격", 0.2, 0.1, 5, 0.1, "%.1f"),
                     ("seat_watch_interval", "좌석 감지 간격", 1.0, 0.5, 30, 0.5, "%.1f"),
@@ -592,9 +683,51 @@ class LauncherPage:
                     T("메모", "span", "k")
                     f("memo", ui.input(placeholder="선호 구역·좌석, 결제 수단 등 (표시용)").props("borderless dense"))
                 with self._row():
+                    T("테스트: 예매하기 자동 클릭", "span", "name")
+                    E("span", "grow")
+                    f("test_click_reserve", ui.switch().classes("ios"))
+                with self._row():
+                    T("테스트: 보안문자 표시 (로그에만)", "span", "name")
+                    E("span", "grow")
+                    f("captcha_display", ui.switch().classes("ios"))
+                with self._row():
+                    T("테스트: 보안문자 나중에 입력 (좌석 먼저 보기)", "span", "name")
+                    E("span", "grow")
+                    f("captcha_later", ui.switch().classes("ios"))
+                with self._row():
+                    T("테스트: 구역·좌석 자동 선택 ([구역] 탭대로)", "span", "name")
+                    E("span", "grow")
+                    f("auto_seat", ui.switch().classes("ios"))
+                with self._row():
+                    T("테스트: 좌석 선택 완료 자동 클릭 (결제 단계 확인)", "span", "name")
+                    E("span", "grow")
+                    f("auto_next", ui.switch().classes("ios"))
+                with self._row():
+                    T("테스트: 결제 단계 자동 진행 (결제하기 직전까지)", "span", "name")
+                    E("span", "grow")
+                    f("auto_pay", ui.switch().classes("ios"))
+                with self._row():
+                    T("테스트: 결제하기 자동 클릭 (실제 주문이 생김)", "span", "name")
+                    E("span", "grow")
+                    f("auto_pay_final", ui.switch().classes("ios"))
+                with self._row():
+                    T("테스트: 결제 단계 화면 기록 (누르지 않음)", "span", "name")
+                    E("span", "grow")
+                    f("pay_record", ui.switch().classes("ios"))
+                with self._row():
+                    T("헤드리스로 실행 (크롬 창 숨김)", "span", "name")
+                    E("span", "grow")
+                    f("headless", ui.switch().classes("ios"))
+                with self._row():
                     T("자세한 로그로 실행", "span", "name")
                     self.debug_sw = ui.switch().classes("ios")  # 프로필 값이 아님 (이번 화면에서만)
-            T("감지는 페이지를 읽기만 하고 클릭하지 않습니다. 자세한 로그는 문제를 찾을 때만 켜세요.", "p", "note")
+            T("즉시: 페이지가 바뀌는 순간과 페이지에 적힌 오픈 시각에 바로 반응합니다 (권장). 간격: 위 '오픈 감지 간격'마다 확인합니다.\n"
+              "감지는 페이지를 읽기만 하고 클릭하지 않습니다(날짜 선택 제외). '테스트: 예매하기 자동 클릭'을 켜면 오픈 때 예매하기를 "
+              "1번 눌러 줍니다(시험용 — 평소엔 끄세요). '테스트: 보안문자 표시'를 켜면 예매창 보안문자를 읽어 로그에 글자를 "
+              "보여 줍니다(입력은 직접 — 시험용). '테스트: 보안문자 나중에 입력'을 켜면 보안문자 창의 '좌석 먼저 확인하고 나중에 "
+              "입력하기'를 눌러 좌석 화면으로 넘어갑니다(보안문자는 결제 전에 직접 — 시험용). '테스트: 구역·좌석 자동 선택'을 켜면 "
+              "[구역] 탭 목록 순서대로 등급·구역을 열고 선호 위치 순서로 좌석 1석을 골라 알려 줍니다(시험용). '테스트: 좌석 선택 완료 자동 클릭'을 켜면 고른 좌석이 있을 때 [좌석 선택 완료]를 1번 눌러 결제 단계로 넘어가고 그 화면을 로그 폴더에 저장합니다(보안문자 입력·결제는 직접 — 시험용). 헤드리스는 크롬 창 없이 실행합니다(시험용 — 보안문자·좌석을 직접 볼 수 없음). "
+              "자세한 로그는 문제를 찾을 때만 켜세요.", "p", "note")
         self.form_error = T("", "p", "note err")
 
     # ---------- 구역 (껍데기: 기록만, 실행에는 아직 안 쓰임) ----------
@@ -604,8 +737,18 @@ class LauncherPage:
             T("구역 추가", "h2")
         with E("div", "grp"):
             with self._row("row editing"):
+                T("좌석 등급", "span", "k")
+                E("span", "grow")
+                self.zone_grade_custom = ui.number(value=4, min=1, max=99, step=1, format="%d", prefix="위에서",
+                                                   suffix="번째").props("borderless dense data-k=zone-grade-custom").classes(
+                    "narrow wide")
+                self.zone_grade = ui.select(GRADE_OPTIONS, value=0).props(
+                    "borderless dense options-dense popup-content-class=gms-pop data-k=zone-grade").classes("popup")
+                self.zone_grade_custom.bind_visibility_from(self.zone_grade, "value", lambda v: v == GRADE_CUSTOM)
+            with self._row("row editing"):
                 T("구역명", "span", "k")
-                self.zone_name = ui.input(placeholder="예: R석 A구역").props("borderless dense data-k=zone-name")
+                self.zone_name = ui.input(placeholder="예: R석 A구역 (구역 없는 공연은 비워 둠)").props(
+                    "borderless dense data-k=zone-name")
                 self.zone_name.on("keydown.enter", self.add_zone)
             with self._row("row").style("align-items:flex-start;padding-top:10px;padding-bottom:12px"):
                 with E("span", "k").style("display:flex;align-items:center;gap:6px"):
@@ -631,21 +774,26 @@ class LauncherPage:
                             c.on("click", lambda i=i: self._toggle_cell(i))
                             c.on("contextmenu.prevent", lambda i=i: self._toggle_exclude(i))  # 우클릭 = 제외 칸
                             self.cell_els.append(c)
-            with self._row("row action") as add:
+            with self._row("row action").style("justify-content:flex-end") as add:
                 ui.icon("add_circle_outline")
                 T("목록에 추가")
             add.on("click", self.add_zone)
             add.props("data-k=zone-add")
         T("먼저 시작 칸(하늘색)을 고르고, 필요하면 한 칸 더 눌러 방향(남색, 화살표)을 정하세요. 위쪽이 무대입니다.\n"
           "시작 칸을 다시 누르면 모두 지워지고, 방향 칸을 다시 누르면 방향만 지워집니다. 'i'에 올리면 살펴보는 순서가 보입니다.\n"
-          "우클릭하면 제외 칸(어두운 빨강)이 되어 그 위치의 좌석은 건너뜁니다. 다시 우클릭하면 해제됩니다.",
+          "우클릭하면 제외 칸(어두운 빨강)이 되어 그 위치의 좌석은 건너뜁니다. 다시 우클릭하면 해제됩니다.\n"
+          "좌석 등급은 예매창 '좌석등급/잔여석' 목록에서 위에서 몇 번째 등급인지입니다 (공연마다 이름이 다름). 같은 구역 이름이 "
+          "여러 등급에 있을 수 있어 등급과 함께 정합니다. 구역명은 일부만 써도 되고 대소문자·빈칸은 무시합니다 "
+          "(예: '2층 c' → '2 층 C 구역'). 구역 없이 바로 좌석 배치도가 나오는 예매창이면 구역명을 비워 두세요 "
+          "(좌석 등급과 선호 위치만으로 고릅니다). 목록에 추가하면 바로 저장됩니다.",
           "p", "note")
         E("div").style("height:22px")
         with E("div", "sec-h").style("cursor:default"):
             T("선호 구역 목록", "h2")
             self.zone_count = T("", "span", "peek").style("display:inline")
         self.zone_list = E("div", "grp zlist").props("data-k=zone-list")
-        T("위에 있을수록 우선입니다. 아직 실행(감지·알림)에는 쓰이지 않으며, 저장하면 프로필에 함께 기록됩니다.", "p", "note")
+        T("위에 있을수록 우선입니다. 고급의 '테스트: 구역·좌석 자동 선택'을 켜면 이 순서대로 구역을 열고(좌석이 없으면 다음 구역, "
+          "목록 끝이면 처음부터) 선호 위치 순서로 좌석 1석을 고릅니다. [좌석 선택 완료]는 누르지 않습니다.", "p", "note")
         self._paint_pick()
 
     def _toggle_cell(self, i: int) -> None:
@@ -704,21 +852,49 @@ class LauncherPage:
         else:
             self.demo_text.text = f"시작 칸에서 {zones_mod.arrow(start, toward)} 방향으로 한 줄씩 살펴보고, 먼 쪽 줄로 넘어갑니다."
 
+    def _zone_grade_index(self) -> int:
+        v = self.zone_grade.value
+        if v == GRADE_CUSTOM:
+            try:
+                return max(0, min(98, int(self.zone_grade_custom.value or 1) - 1))
+            except (TypeError, ValueError):
+                return 0
+        return int(v or 0)
+
     def add_zone(self) -> None:
+        """목록에 추가 → 바로 저장 (구역 목록만 — 다른 칸의 저장 안 한 변경은 그대로 둠). 구역명은 비워도 됨(단일 구역 예매창)."""
+        if not self.current:
+            return
         name = (self.zone_name.value or "").strip()
-        if not name:
-            ui.notify("구역명을 입력하세요", type="warning")
+        grade = self._zone_grade_index()
+        if any(z["name"] == name and z.get("grade", 0) == grade for z in self.zones):
+            ui.notify(f"'{zone_tag(grade, name)}' 은(는) 이미 목록에 있습니다", type="warning")
             return
-        if any(z["name"] == name for z in self.zones):
-            ui.notify(f"'{name}' 은(는) 이미 목록에 있습니다", type="warning")
-            return
-        self.zones.append({"name": name, "start": self._pick["start"], "toward": self._pick["toward"],
+        self.zones.append({"grade": grade, "name": name, "start": self._pick["start"], "toward": self._pick["toward"],
                            "exclude": list(self._pick["exclude"])})
+        if not self._save_zones():
+            self.zones.pop()
+            return
         self.zone_name.value = ""
         self._pick = {"start": None, "toward": None, "exclude": []}
         self._paint_pick()
         self._render_zones()
         self._changed()
+        ui.notify(f"'{zone_tag(grade, name)}' 추가 · 저장됨", type="positive")
+
+    def _save_zones(self) -> bool:
+        """저장된 프로필에 구역 목록만 바꿔 저장 (목록에 추가 = 자동 저장, 2026-12-08 사용자 요청)."""
+        try:
+            stored = self.store.load(self.current)
+            p = stored.model_copy(update={"zones": [Zone.model_validate(z) for z in self.zones]})
+            self.store.save(p)
+        except (ProfileError, ValidationError) as e:
+            ui.notify(f"구역을 저장하지 못했습니다: {e}", type="negative", multi_line=True)
+            return False
+        if self._saved_snap is not None:
+            self._saved_snap["zones"] = json.dumps(self.zones, ensure_ascii=False, sort_keys=True)
+        self._saved_text()
+        return True
 
     def _zone_move(self, i: int, d: int) -> None:
         j = i + d
@@ -741,7 +917,9 @@ class LauncherPage:
             for i, z in enumerate(self.zones):
                 with self._row("row zitem").props(f"data-k=zone-{i}"):
                     T(str(i + 1), "span", "zno")
-                    T(z["name"], "span", "name")
+                    with E("span", "name"):
+                        T(zones_mod.grade_label(z.get("grade", 0), True), "span", "zgrade")
+                        T(z["name"]) if z["name"] else T("구역 없음 (바로 좌석)", "span", "znone")
                     with E("div", "cells mini"):
                         for c in range(9):
                             if c in z.get("exclude", ()):
@@ -765,6 +943,10 @@ class LauncherPage:
                 self.run_title = T("", "h1")
                 self.run_sub = T("", "div", "subt")
             with E("div", "r"):
+                # 크롬 닫기: 시작 버튼 왼쪽 (2026-12-08 사용자 요청으로 자리 바꿈), 실행 중에는 비활성 — 가동 중 실수로 끄지 않게.
+                # 누르면 정상 종료(로그인 정보 저장) → 그동안·실패 시 [강제 종료]로 바뀜
+                self.btn_close = Btn("크롬 닫기", "pill", icon="cancel_presentation", on_click=self.close_chrome,
+                                     key="close-chrome")
                 self.btn_run = Btn("시작", "pill blue", icon="play_arrow", on_click=self.toggle_run, key="run")
         with E("section", "card idle") as self.card:
             with E("div", "top"):
@@ -783,9 +965,29 @@ class LauncherPage:
                     with E("div", "ps") as p:
                         E("div", "cap")
                         T(name, "b")
-                        T("직접" if i >= 3 else "자동", "small", "me" if i >= 3 else "")
+                        me = (i + 1) in STAGE_ME
+                        T("" if i + 1 == len(STAGE_NAMES) else "직접" if me else "자동", "small", "me" if me else "")
                     self.ps.append(p)
             self.cur = T("", "div", "cur")
+            # 카카오 휴대폰 승인을 늦게 하면 크롬 화면이 저절로 넘어가지 않는다 → 사용자가 승인 후 눌러 알려 준다 (2026-12-07)
+            self.kakao_btn = Btn("카카오 인증 완료", "pill kakao", icon="verified_user", on_click=self._send_kakao_confirm,
+                                 key="kakao-ok")
+            self.kakao_btn.set_visibility(False)
+            # 보안문자 입력 카드 (2026-12-08 사용자 요청): 실행 중인 크롬의 보안문자 그림을 보여 주고, 사용자가 읽어 입력하면
+            # 크롬 입력칸에 넣고 [입력완료]를 누른다. 입력칸은 비워 둔다 (OCR 글자를 채우지 않음 — 읽고 쓰는 건 사용자)
+            with E("div", "capcard").props("data-k=captcha-card") as self.cap_card:
+                self.cap_img = ui.image("").props("no-spinner no-transition data-k=captcha-img").classes("capimg")
+                with E("div", "capin"):
+                    self.cap_err = T("", "div", "caperr").props("data-k=captcha-err")
+                    with E("div", "caprow"):
+                        self.cap_input = ui.input(placeholder="보이는 글자 6자").props(
+                            "outlined dense maxlength=10 autocomplete=off data-k=captcha-input").classes("capbox")
+                        self.cap_input.on("keydown.enter", self._send_captcha)
+                        Btn("입력·확인", "pill blue", icon="keyboard_return", on_click=self._send_captcha, key="captcha-send")
+                        Btn("새로고침", "pill", icon="refresh", on_click=self._reload_captcha, key="captcha-reload")
+                    self.cap_note = T("크롬의 보안문자 입력칸에 넣고 [입력완료]를 누릅니다.", "div", "capnote")
+            self.cap_card.set_visibility(False)
+            self._cap_key = None
         with E("div", "log-h"):
             T("로그", "h2")
             T("최신 항목이 위", "small")
@@ -797,6 +999,9 @@ class LauncherPage:
                 with E("span", "link").on("click", self.show_crash):
                     ui.icon("description")
                     T("오류 보고서")
+                with E("span", "link").on("click", self.clear_log).props("data-k=log-clear"):
+                    ui.icon("delete_sweep")
+                    T("지우기")
         self.log_box = E("div", "grp log").props("data-k=log")
 
     # ---------- 프로필 목록 ----------
@@ -808,6 +1013,7 @@ class LauncherPage:
         with self.plist:
             if not names:
                 T("프로필이 없습니다. ＋를 눌러 만드세요.", "div", "empty")
+                ui.timer(0.05, self.require_profile, once=True)
         if select not in names:
             select = names[0] if names else None
         with self.plist:
@@ -826,43 +1032,48 @@ class LauncherPage:
         item = E("div", "pi" + (" on" if on else ""))
         item.props(f'data-k="pi-{name}"')
         with item:
-            with E("span", "ic"):
-                ui.icon("music_note")
+            with E("span", "ic") as ic:
+                lamp = T("", "i", "lamp gray")
             with E("div", "t"):
                 T(name, "b")
                 with E("div", "s") as s:
                     dot = T("", "i", "dot live")
                     txt = T(summary)
                     tm = T("", "span", "num")
+            locked = []
             with Btn("", "more", icon="more_horiz"):
-                self._menu(name, ui.menu())
-            self._menu(name, ui.context_menu())
+                locked += self._menu(name, ui.menu())
+            locked += self._menu(name, ui.context_menu())
         item.on("click", lambda n=name: self.select(n))
-        self._items[name] = {"el": item, "s": s, "dot": dot, "txt": txt, "tm": tm, "summary": summary}
+        self._items[name] = {"el": item, "s": s, "dot": dot, "txt": txt, "tm": tm, "summary": summary, "lamp": lamp,
+                             "ic": ic, "locked": locked, "lk": None}
         self._paint_item(name)
 
-    def _menu(self, name: str, menu) -> None:
+    def _menu(self, name: str, menu) -> list:
+        """우클릭·… 메뉴. 실행 중에는 이름 변경·삭제가 꺼진다 (2026-12-08 사용자 요청) — 그 두 항목을 돌려줌."""
         with menu:
-            ui.menu_item("이름 변경…", on_click=lambda: self.rename_profile(name))
+            ren = ui.menu_item("이름 변경…", on_click=lambda: self.rename_profile(name)).props("data-k=menu-rename")
             ui.menu_item("복제", on_click=lambda: self.duplicate_profile(name))
             ui.separator()
-            ui.menu_item("삭제…", on_click=lambda: self.delete_profile(name)).classes("del")
+            dele = ui.menu_item("삭제…", on_click=lambda: self.delete_profile(name)).classes("del").props("data-k=menu-delete")
+        return [ren, dele]
 
     def _stage_info(self, name: str):
-        """(종류, 짧은 글, 경과 초) — 종류: run/me/err/None"""
+        """(종류, 짧은 글, 경과 초) — 종류: run/me/err/stop/None"""
         run = self.runs.runs.get(name)
-        if not run or run.state == IDLE:
-            return None, None, None
-        if run.state in (RUNNING, STOPPING) and run.alive:
+        chrome = name in self._chrome_open
+        if run and run.state in (RUNNING, STOPPING) and run.alive:
             el = time.time() - (run.started_at or time.time())
             if run.state == STOPPING:
                 return "run", "중지하는 중", el
             if run.stage:
-                kind = "me" if run.stage >= 4 else "run"
-                return kind, f"{run.stage}/5 {run.stage_text}" + (" · 직접" if run.stage >= 4 else ""), el
+                me = run.stage in STAGE_ME or run.stage_text in USER_TEXTS
+                return ("me" if me else "run"), f"{run.stage}/{len(STAGE_NAMES)} {run.stage_text}" + (" · 직접" if me else ""), el
             return "run", "시작하는 중", el
-        if run.state == ERROR:
-            return "err", "오류로 종료", None
+        if run and run.state == ERROR:
+            return "err", "오류로 종료" + (" · 크롬 열림" if chrome else ""), None
+        if chrome:   # 중지(또는 런처 밖에서 열림) 뒤 크롬 창이 남아 있음 (2026-12-08 사용자 요청)
+            return "stop", ("완료 · " if run and run.stage == 8 else "중지 · ") + "크롬 열림", None
         return None, None, None
 
     def _paint_item(self, name: str) -> None:
@@ -870,10 +1081,35 @@ class LauncherPage:
         if not it:
             return
         kind, text, el = self._stage_info(name)
+        run = self.runs.runs.get(name)
         setcls(it["s"], "s" + (f" {kind}" if kind else ""))
         it["dot"].set_visibility(kind in ("run", "me"))
         it["txt"].text = text or it["summary"]
         it["tm"].text = fmt_elapsed(el) if el is not None else ""
+        lamp = lamp_of(run, name in self._chrome_open)
+        if it.get("lampc") != lamp:
+            it["lampc"] = lamp
+            setcls(it["lamp"], f"lamp {lamp}")
+            it["ic"].props(f'title="{LAMP_TEXT[lamp]}" data-lamp={lamp}')
+        alive = bool(run and run.alive)
+        if it["lk"] != alive:   # 실행 중에는 이름 변경·삭제 막기
+            it["lk"] = alive
+            for m in it["locked"]:
+                m.set_enabled(not alive)
+
+    async def _scan_chrome(self) -> None:
+        """프로필별로 크롬이 떠 있는지 (중지 뒤 남은 창 → 빨간 표시등 '중지 · 크롬 열림'). 프로세스 목록은 한 번만 읽는다."""
+        if self._scanning or not self._items:
+            return
+        self._scanning = True
+        try:
+            names = list(self._items)
+            found = await ng_run.io_bound(chrome_proc.open_profiles, {n: chrome_profile_dir(n) for n in names})
+            self._chrome_open = set(found)
+        except Exception as e:  # noqa: BLE001
+            log.debug("크롬 확인 실패: %s", e)
+        finally:
+            self._scanning = False
 
     async def select(self, name: str) -> None:
         if name == self.current or self._blocked(lambda: self.select(name)):
@@ -921,7 +1157,22 @@ class LauncherPage:
             idx = 0 if p.date_index is None else p.date_index
             F["date_index"].value = idx if idx in DATE_OPTIONS else DATE_CUSTOM
             F["date_custom"].value = idx + 1 if idx >= 3 else 4
+            F["time_index"].value = TIME_AUTO if p.time_index is None else min(p.time_index, max(TIME_OPTIONS))
             F["open_check_interval"].value = p.open_check_interval
+            F["open_watch"].value = p.open_watch
+            F["test_click_reserve"].value = p.test_click_reserve
+            F["captcha_display"].value = p.captcha_display
+            F["captcha_later"].value = p.captcha_later
+            F["auto_seat"].value = p.auto_seat
+            F["auto_next"].value = p.auto_next
+            F["pay_record"].value = p.pay_record
+            F["seat_count"].value = p.seat_count if p.seat_count in SEAT_COUNT_OPTIONS else 1
+            F["adjacent"].value = p.adjacent
+            F["auto_pay"].value = p.auto_pay
+            F["auto_pay_final"].value = p.auto_pay_final
+            F["pay_method_1"].value = p.pay_method_1
+            F["pay_method_2"].value = p.pay_method_2
+            F["headless"].value = p.headless
             F["seat_watch_interval"].value = p.seat_watch_interval
             F["seat_notify_cooldown"].value = p.seat_notify_cooldown
             F["memo"].value = p.memo
@@ -934,12 +1185,13 @@ class LauncherPage:
             F["slack_url"].value = sl.webhook_url if sl else ""
             F["discord_on"].value = bool(dc and dc.enabled)
             F["discord_url"].value = dc.webhook_url if dc else ""
-            self.zones = [{"name": z.name, "start": z.start, "toward": z.toward, "exclude": list(z.exclude)}
+            self.zones = [{"grade": z.grade, "name": z.name, "start": z.start, "toward": z.toward, "exclude": list(z.exclude)}
                           for z in p.zones]
             self._render_zones()
             self._peeks()
         finally:
             self._loading = False
+        self._saved_snap = self._snap() if p is not None else None
 
     def _saved_text(self) -> None:
         text = ""
@@ -955,11 +1207,26 @@ class LauncherPage:
         F = self.fields
         self.peek_acc.text = f"{self.seg_method.value} · {F['login_id'].value or '로그인 정보 없음'}"
         site = (F["site"].value or "").split("//")[-1].split("/")[0] or "주소 없음"
-        self.peek_show.text = f"{site} · {day_label(self._date_index())}"
+        tv = self.fields["time_index"].value
+        sc = int(F["seat_count"].value or 1)
+        self.peek_show.text = f"{site} · {day_label(self._date_index())}" + (
+            f" · {TIME_OPTIONS[tv]}" if tv not in (None, TIME_AUTO) and tv in TIME_OPTIONS else "") + (
+            f" · {sc}석" + (" 연석" if F["adjacent"].value else "") if sc >= 2 else "")
         on = [n for k, n in (("tg_on", "텔레그램"), ("slack_on", "Slack"), ("discord_on", "Discord")) if F[k].value]
         self.peek_noti.text = (", ".join(on) + " 켬") if on else "꺼짐"
-        self.peek_adv.text = (f"감지 {F['open_check_interval'].value}초 · 좌석 {F['seat_watch_interval'].value}초 · "
-                              f"알림 간격 {F['seat_notify_cooldown'].value}초")
+        p2 = F["pay_method_2"].value
+        self.peek_pay.text = f"{F['pay_method_1'].value}" + (f" → {p2}" if p2 and p2 != "없음" else "")
+        self.peek_adv.text = (f"오픈 감지 {F['open_watch'].value or '즉시'} · 좌석 {F['seat_watch_interval'].value}초 · "
+                              f"알림 간격 {F['seat_notify_cooldown'].value}초"
+                              + (" · 테스트: 예매하기 자동 클릭" if F["test_click_reserve"].value else "")
+                              + (" · 테스트: 보안문자 표시" if F["captcha_display"].value else "")
+                              + (" · 테스트: 보안문자 나중에" if F["captcha_later"].value else "")
+                              + (" · 테스트: 구역·좌석 자동" if F["auto_seat"].value else "")
+                              + (" · 테스트: 좌석 선택 완료 자동" if F["auto_next"].value else "")
+                              + (" · 테스트: 결제 자동 진행" if F["auto_pay"].value else "")
+                              + (" · 테스트: 결제하기 자동" if F["auto_pay_final"].value else "")
+                              + (" · 테스트: 결제 화면 기록" if F["pay_record"].value else "")
+                              + (" · 헤드리스" if F["headless"].value else ""))
         p_method = self.seg_method.value
         day = day_label(self._date_index())
         self.run_sub.text = f"{p_method} · {day}"
@@ -988,9 +1255,16 @@ class LauncherPage:
                 row.classes(remove="editing")
 
     # ---------- 편집·저장 ----------
+    def _snap(self) -> dict:
+        """지금 화면의 편집 값 (저장 상태와 비교용 — 추가했다 지우는 등 결과가 같으면 [저장]이 꺼진다, 2026-12-08)."""
+        d = {k: el.value for k, el in self.fields.items()}
+        d["login_method"] = self.seg_method.value
+        d["zones"] = json.dumps(self.zones, ensure_ascii=False, sort_keys=True)
+        return d
+
     def _changed(self, *_):
         if not self._loading and self.current:
-            self._set_dirty(True)
+            self._set_dirty(self._saved_snap is None or self._snap() != self._saved_snap)
             self._peeks()
 
     def _set_dirty(self, d: bool) -> None:
@@ -1008,11 +1282,130 @@ class LauncherPage:
         self.m_save.set_visibility(pending and self.view != "run")
         for b in (self.btn_run, self.btn_run2):
             set_disabled(b, not has or bool(run and run.state == STOPPING))
+        self._paint_close(alive)
         n_alive = sum(1 for r in self.runs.runs.values() if r.alive)
         for b in (self.seg_badge, self.tab_badge):
             b.text = str(n_alive)
             b.set_visibility(n_alive > 0)
         self._paint_run(run, alive)
+
+    def _paint_close(self, alive: bool) -> None:
+        """[크롬 닫기] ↔ [강제 종료] (이 프로필 크롬을 정상 종료하는 중이거나 정상 종료가 안 됐을 때)."""
+        if not hasattr(self, "btn_close"):
+            return
+        force = bool(self.current and self._closing.get(self.current))
+        if getattr(self, "_close_force", None) != force:
+            self._close_force = force
+            self.btn_close.clear()
+            with self.btn_close:
+                ui.icon("dangerous" if force else "cancel_presentation")
+                T("강제 종료" if force else "크롬 닫기")
+            setcls(self.btn_close, "pill redfill" if force else "pill")
+        set_disabled(self.btn_close, not self.current or alive)
+        self.btn_close.props(f"title={'실행 중에는 닫을 수 없습니다 - 먼저 중지하세요' if alive else '이 프로필의 크롬(예매창 포함)을 닫습니다'}")
+
+    def _close_log(self, name: str, line: str) -> None:
+        run = self.runs.runs.get(name)
+        if run:
+            run.add(f"===== {line} =====")
+
+    async def close_chrome(self) -> None:
+        """이 프로필의 크롬(예매 페이지·예매창·헤드리스 모두)을 닫는다. 실행 중에는 닫지 않는다 (먼저 중지).
+        2026-12-08: 강제 종료하면 크롬이 막 저장한 쿠키(카카오 간편로그인 등)가 사라진다(실측) → 정상 종료가 기본,
+        그동안·정상 종료가 안 되면 버튼이 [강제 종료]로 바뀌고 누르면 예전처럼 강제 종료."""
+        name = self.current
+        if not name:
+            return
+        run = self.runs.runs.get(name)
+        if run and run.alive:
+            ui.notify("실행 중에는 크롬을 닫을 수 없습니다. 먼저 [중지]하세요", type="warning")
+            return
+        pdir = chrome_profile_dir(name)
+        if self._closing.get(name):   # [강제 종료]
+            try:
+                n = await ng_run.io_bound(chrome_proc.close, pdir)
+            except Exception as e:  # noqa: BLE001
+                log.warning("크롬 강제 종료 실패: %s", e)
+                ui.notify(f"크롬을 닫지 못했습니다: {e.__class__.__name__}", type="negative")
+                return
+            self._closing.pop(name, None)
+            self._close_log(name, f"크롬 강제 종료 ({n}개)")
+            ui.notify(f"'{name}' 크롬을 강제 종료했습니다", type="warning")
+            self._update_controls()
+            return
+        self._closing[name] = "closing"
+        self._update_controls()
+        try:
+            closed, left = await ng_run.io_bound(chrome_proc.close_graceful, pdir)
+        except Exception as e:  # noqa: BLE001
+            log.warning("크롬 정상 종료 실패: %s", e)
+            closed, left = 0, 1
+        if not self._closing.get(name):   # 기다리는 사이 [강제 종료]로 이미 닫음
+            return
+        if left:
+            self._closing[name] = "stuck"
+            self._close_log(name, "크롬이 정상 종료되지 않았습니다 - [강제 종료]를 누르면 바로 닫습니다")
+            ui.notify("크롬이 정상 종료되지 않았습니다. [강제 종료]를 누르세요", type="warning")
+        else:
+            self._closing.pop(name, None)
+            self._close_log(name, f"크롬 닫음 ({closed}개, 정상 종료 - 로그인 정보 저장됨)" if closed else "열린 크롬 없음")
+            ui.notify(f"'{name}' 크롬을 닫았습니다 (예매창 포함)" if closed else f"'{name}' 로 열린 크롬이 없습니다",
+                      type="positive" if closed else "info")
+        self._update_controls()
+
+    def _send_kakao_confirm(self) -> None:
+        if not self.current:
+            return
+        flag = kakao_confirm_flag(self.current)
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(time.strftime("%H:%M:%S"), encoding="utf-8")
+        ui.notify("인증 완료를 보냈습니다 - 크롬의 카카오 [확인]을 누릅니다", type="positive")
+
+    def _send_captcha(self) -> None:
+        text = (self.cap_input.value or "").strip()
+        if not self.current or not text:
+            ui.notify("보안문자를 입력하세요", type="warning")
+            return
+        f = captcha_answer_file(self.current)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+        self.cap_input.value = ""
+        self.cap_note.text = f"보냈습니다 ({fmt_clock(time.time())}) - 크롬에 입력하고 [입력완료]를 누릅니다"
+        ui.notify("보안문자를 보냈습니다", type="positive")
+
+    def _reload_captcha(self) -> None:
+        if not self.current:
+            return
+        f = captcha_answer_file(self.current)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("__reload__", encoding="utf-8")
+        self.cap_note.text = "새로고침을 요청했습니다 - 새 그림이 곧 나타납니다"
+
+    def _paint_captcha(self, run, alive: bool) -> None:
+        """실행 중이고 보안문자 단계이며 그림이 있으면 카드 표시 (그림·오답 문구가 바뀔 때만 다시 그림)."""
+        data = None
+        if alive and run is not None and run.stage == 5 and self.current:
+            try:
+                f = captcha_image_file(self.current)
+                if f.exists():
+                    data = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                data = None
+        if not data:
+            if self._cap_key is not None:
+                self._cap_key = None
+                self.cap_card.set_visibility(False)
+            return
+        if data.get("key") != self._cap_key:
+            first = self._cap_key is None
+            self._cap_key = data.get("key")
+            self.cap_img.set_source(data.get("img") or "")
+            err = data.get("err")
+            self.cap_err.text = f"'{err}' - 새 글자를 입력하세요" if err else ""
+            self.cap_card.set_visibility(True)
+            if first:
+                self.cap_note.text = "크롬의 보안문자 입력칸에 넣고 [입력완료]를 누릅니다."
+                self.cap_input.run_method("focus")
 
     def _paint_run(self, run, alive: bool) -> None:
         # 시작/중지 버튼 (바뀔 때만 다시 그림)
@@ -1032,7 +1425,10 @@ class LauncherPage:
             st = run.state if run else IDLE
             k, t, s, cls = {
                 ERROR: ("오류로 종료", "오류로 멈췄습니다", "아래 로그나 [오류 보고서]에서 원인을 확인하세요.", "card err"),
-                DONE: ("종료됨", "중지했습니다", "다시 시작하려면 [시작]을 누르세요. 크롬 창은 그대로 남아 있습니다.", "card idle"),
+                DONE: ("종료됨", "중지했습니다", "다시 시작하려면 [시작]을 누르세요." + (
+                    " 크롬 창이 아직 열려 있어 [시작]하면 지금 화면에서 이어서 진행합니다 (예매창이 있으면 보안문자·좌석부터, "
+                    "없으면 오픈 감지·날짜 선택부터). 처음부터 하려면 [크롬 닫기] 후 시작하세요." if self.current in self._chrome_open
+                    else ""), "card idle"),
             }.get(st, ("대기", "시작 전", "시작하면 크롬이 열리고 로그인까지 자동으로 진행됩니다.", "card idle"))
             setcls(self.card, cls)
             setcls(self.st_dot, "dot")
@@ -1042,30 +1438,39 @@ class LauncherPage:
             for p in self.ps:
                 setcls(p, "ps")
             self.cur.text = ""
+            self.kakao_btn.set_visibility(False)
+            self._paint_captcha(run, False)
             return
         stage, stext = run.stage, run.stage_text
-        me = stage >= 4
+        self.kakao_btn.set_visibility(stext == "카카오 인증" and run.state != STOPPING)
+        self._paint_captcha(run, alive and run.state != STOPPING)
+        me = stage in STAGE_ME or stext in USER_TEXTS
         setcls(self.card, "card me" if me else "card")
         setcls(self.st_dot, "dot live")
         if run.state == STOPPING:
             self.st_k.text, self.st_t.text, self.st_s.text = "중지 중", "중지하는 중", "정상 종료를 기다립니다 (3초 뒤 강제 종료)."
         else:
-            self.st_k.text = "직접 할 차례" if me else "자동 진행 중"
+            self.st_k.text = ("완료" if stage == 8 else "직접 할 차례" if me else "대기 중" if stage in STAGE_WAIT
+                              else "자동 진행 중")
             self.st_t.text = STAGE_TITLE.get(stext, "시작하는 중" if not stage else stext)
             self.st_s.text = {
-                1: "공연 페이지를 열고 공지 팝업을 닫은 뒤 로그인합니다.",
+                1: ("승인 후에도 크롬 화면이 넘어가지 않으면 아래 [카카오 인증 완료]를 누르세요." if stext == "카카오 인증"
+                    else "공연 페이지를 열고 공지 팝업을 닫은 뒤 로그인합니다."),
                 2: f"새로고침 없이 {p_interval}초마다 화면을 확인합니다.",
-                3: "설정한 순서의 날짜를 누릅니다.",
-                4: ("보안문자를 입력하면 좌석 배치도를 지켜봅니다." if stext == "보안문자"
-                    else "날짜를 선택해 두었습니다. 보안문자 창과 좌석은 계속 지켜봅니다."),
-                5: "지금 보이는 배치도에 선택 가능한 좌석이 생기면 알려 드립니다.",
+                3: "공연 페이지의 대기열 레이어가 사라지고 예매창이 열리면 이어서 지켜봅니다.",
+                4: "설정한 순서의 날짜를 골라 두었습니다. 예매창이 열리면 보안문자 창과 좌석을 지켜봅니다.",
+                5: "보안문자를 입력하면 좌석 배치도를 지켜봅니다.",
+                6: "지금 보이는 배치도에 선택 가능한 좌석이 생기면 알려 드립니다.",
+                7: "가격·할인·결제는 크롬에서 직접 진행하세요. 프로그램은 누르지 않습니다.",
+                8: "예매 내역에서 결과를 확인하세요.",
             }.get(stage, "크롬을 여는 중입니다.")
         el = time.time() - (run.started_at or time.time())
         self.clock.text = fmt_elapsed(el)
         self.clock_s.text = f"경과 · {fmt_clock(run.started_at)} 시작" if run.started_at else ""
+        # 지나온 단계는 done (대기열은 예매진입 뒤에 나와 순서가 뒤바뀔 수 있어 '지금보다 앞 + 지나온 단계'로 표시)
         for i, p in enumerate(self.ps, start=1):
-            setcls(p, "ps" + (" done" if i < stage else " now" if i == stage else ""))
-        self.cur.text = f"{stage}/5 · {STAGE_NAMES[stage - 1]}" + (" (직접)" if me else "") if stage else ""
+            setcls(p, "ps" + (" now" if i == stage else " done" if i < stage else ""))
+        self.cur.text = f"{stage}/{len(STAGE_NAMES)} · {STAGE_NAMES[stage - 1]}" + (" (직접)" if me else "") if stage else ""
 
     def _clear_errors(self) -> None:
         for el in self.fields.values():
@@ -1081,7 +1486,19 @@ class LauncherPage:
             "name": self.current, "login_method": self.seg_method.value, "login_id": (F["login_id"] or "").strip(),
             "login_pw": F["login_pw"] or "", "site": (F["site"] or "").strip(),
             "date_index": self._date_index(),
+            "time_index": None if F["time_index"] in (None, TIME_AUTO) else int(F["time_index"]),
             "open_check_interval": F["open_check_interval"], "seat_watch_interval": F["seat_watch_interval"],
+            "open_watch": F["open_watch"] or "즉시",
+            "test_click_reserve": bool(F["test_click_reserve"]),
+            "captcha_display": bool(F["captcha_display"]),
+            "captcha_later": bool(F["captcha_later"]),
+            "auto_seat": bool(F["auto_seat"]),
+            "auto_next": bool(F["auto_next"]),
+            "pay_record": bool(F["pay_record"]),
+            "seat_count": int(F["seat_count"] or 1), "adjacent": bool(F["adjacent"]) and int(F["seat_count"] or 1) >= 2,
+            "auto_pay": bool(F["auto_pay"]), "auto_pay_final": bool(F["auto_pay_final"]),
+            "pay_method_1": F["pay_method_1"] or "무통장 입금", "pay_method_2": F["pay_method_2"] or "없음",
+            "headless": bool(F["headless"]),
             "seat_notify_cooldown": int(F["seat_notify_cooldown"] or 0), "memo": F["memo"] or "",
             "legacy": self._legacy, "notify": [],
             "zones": [dict(z) for z in self.zones],
@@ -1125,7 +1542,8 @@ class LauncherPage:
 
     def _open_section_of(self, key: str) -> None:
         sec = (self.sec_noti if key.startswith(("tg_", "slack", "discord")) else
-               self.sec_adv if key in ("open_check_interval", "seat_watch_interval", "seat_notify_cooldown", "memo") else
+               self.sec_adv if key in ("open_check_interval", "open_watch", "seat_watch_interval", "seat_notify_cooldown",
+                                       "memo") else
                self.sec_acc if key.startswith("login") else self.sec_show)
         sec.classes(add="open")
         if sec is self.sec_acc:
@@ -1143,6 +1561,7 @@ class LauncherPage:
         except ProfileError as e:
             ui.notify(str(e), type="negative", multi_line=True)
             return False
+        self._saved_snap = self._snap()
         self._set_dirty(False)
         self._hide_nudge()
         self._saved_text()
@@ -1174,6 +1593,9 @@ class LauncherPage:
     async def _ask_new_name(self, title: str, default: str = "") -> Optional[str]:
         name = await alert(title, "크롬 프로필 폴더 이름으로도 쓰입니다.", {"ok": "확인", "cancel": "취소"},
                            icon="music_note", ask="프로필 이름", value=default)
+        return self._check_new_name(name)
+
+    def _check_new_name(self, name: Optional[str]) -> Optional[str]:
         if not name:
             return None
         try:
@@ -1185,6 +1607,27 @@ class LauncherPage:
             ui.notify(f"'{name}' 프로필이 이미 있습니다", type="warning")
             return None
         return name
+
+    async def require_profile(self) -> None:
+        """프로필이 0개(처음 실행·모두 삭제)면 만들기 창을 띄운다. 취소·바깥 클릭·Esc 로 닫히지 않는다 (2026-12-08 사용자 요청)."""
+        if self._requiring or self.store.names():
+            return
+        self._requiring = True
+        try:
+            while not self.store.names():
+                name = await alert("프로필을 만드세요", "프로필이 하나도 없습니다. 먼저 하나 만들어야 런처를 쓸 수 있습니다. "
+                                   "크롬 프로필 폴더 이름으로도 쓰입니다.", {"ok": "만들기"}, icon="music_note",
+                                   ask="프로필 이름", persistent=True)
+                name = self._check_new_name(name)
+                if name:
+                    self.store.save(Profile(name=name))
+                    self.refresh_list(name)
+                    self._load(name)
+                    self.show("settings")
+                elif not self.store.names():
+                    ui.notify("프로필 이름을 입력하세요", type="warning")
+        finally:
+            self._requiring = False
 
     async def new_profile(self) -> None:
         if self._blocked(self.new_profile):
@@ -1379,6 +1822,15 @@ class LauncherPage:
             self._paint_item(n)
         self._update_controls()
 
+    def clear_log(self) -> None:
+        """화면 로그 지우기 (로그 파일 run.log 는 그대로). 실행 중이면 이후 줄부터 다시 쌓인다."""
+        run = self.runs.runs.get(self.current) if self.current else None
+        if run:
+            with run.lock:
+                run.lines.clear()
+        self._entries = []
+        self._render_log()
+
     def open_logs(self) -> None:
         open_path(profile_log_dir(self.current) if self.current else LOGS_DIR)
 
@@ -1430,40 +1882,7 @@ class SetupPage:
                     with E("div", "r"):
                         Btn("런처로 이동", "pill blue", icon_right="arrow_forward", on_click=lambda: go("/"))
 
-                self._group("이 컴퓨터")
-                with E("div", "grp"):
-                    with E("div", "row has-ic"):
-                        with E("span", "tile").style("background:var(--blue)"):
-                            ui.icon({"windows": "window", "macos": "laptop_mac", "linux": "terminal"}[info["system"]])
-                        T(info["label"], "span", "name")
-                        T("지원됨", "span", "meta ok")
-                    with E("div", "row"):
-                        T("데이터 폴더", "span", "k")
-                        T(str(DATA_DIR), "span", "v")
-                    with E("div", "row"):
-                        T("프로그램 폴더", "span", "k")
-                        T(str(ROOT), "span", "v")
-                E("div").style("height:22px")
-
-                with E("div", "sec-h").style("cursor:default"):
-                    T("환경 점검", "h2")
-                    with E("span", "r"):
-                        self.btn_check = T("다시 점검", "span", "link").on("click", lambda: self.run_checks(True))
-                self.checks = E("div", "grp chk")
-                self.summary = T("점검 중…", "p", "note")
-                E("div").style("height:22px")
-
-                self._group("패키지 업데이트")
-                with E("div", "grp"):
-                    with E("div", "row action") as self.btn_sync:
-                        ui.icon("system_update")
-                        T("패키지 업데이트 (uv sync)")
-                    self.btn_sync.on("click", self.uv_sync)
-                    self.sync_log = T("", "div", "term")
-                T("처음 설치는 install 스크립트가 이미 했습니다. 새 버전을 받은 뒤에 누르세요. 실행 중이라 일부 파일을 바꾸지 "
-                  "못하면 런처를 종료하고 install 스크립트를 다시 실행하세요.", "p", "note")
-                E("div").style("height:22px")
-
+                # 표시 순서 (2026-12-08 사용자 요청): 바로가기 → PC 시계 → 이 컴퓨터 → 패키지 업데이트 → 환경 점검 → v1 설정 가져오기
                 self._group("바로가기")
                 where = {"windows": "바탕화면에 .lnk", "macos": "~/Applications 에 앱",
                          "linux": "앱 메뉴(.desktop)와 바탕화면"}[info["system"]]
@@ -1480,6 +1899,81 @@ class SetupPage:
                     b.on("click", self.make_shortcut)
                     b.props("data-k=make-shortcut")
                 T(f"{where} 바로가기를 만듭니다 (아이콘: 위 티켓 그림). 다음부터는 바로가기로 런처를 여세요.", "p", "note")
+                E("div").style("height:22px")
+
+                # PC 시계 ↔ 멜론 서버 (2026-12-08 사용자 요청 '서버 시간에 맞추기'). 사전 노출 예매하기 버튼은 PC 시계로 열린다
+                self._group("PC 시계 (멜론 서버 기준)")
+                with E("div", "grp"):
+                    with E("div", "row has-ic"):
+                        with E("span", "tile").style("background:var(--orange, #ff9500)"):
+                            ui.icon("schedule")
+                        with E("div", "name"):
+                            T("PC 시계와 서버 시계 차이", "div")
+                            self.clock_state = T("측정 중…", "div", "meta").props("data-k=clock-state")
+                        with E("span", "r"):
+                            self.btn_clock_check = T("다시 측정", "span", "link").on("click", self.check_clock)
+                    with E("div", "row action") as self.btn_clock_sync:
+                        ui.icon("update")
+                        T("서버 시간에 맞추기")
+                    self.btn_clock_sync.on("click", self.sync_clock)
+                    self.btn_clock_sync.props("data-k=clock-sync")
+                    # 상시 맞추기 (2026-12-08 사용자 요청): 켜 두면 런처가 켜질 때마다 바로 시작, n분마다 자동 확인·맞춤
+                    cs = clock_sync.load_settings(DATA_DIR)
+                    with E("div", "row"):
+                        with E("div", "name"):
+                            T("상시 맞추기", "div")
+                            self.clock_agent = T("", "div", "meta").props("data-k=clock-agent").style(
+                                "white-space:normal;overflow:visible")
+                        E("span", "grow")
+                        self.clock_auto = ui.switch(value=cs["clock_auto"]).classes("ios").props("data-k=clock-auto")
+                    with E("div", "row editing") as self.clock_iv_row:
+                        T("확인 간격", "span", "k")
+                        E("span", "grow")
+                        self.clock_iv = ui.number(value=cs["clock_interval_min"], min=clock_sync.INTERVAL_RANGE[0],
+                                                  max=clock_sync.INTERVAL_RANGE[1], step=1, format="%d", suffix="분마다").props(
+                            "borderless dense data-k=clock-interval").classes("narrow wide")
+                    self.clock_iv_row.bind_visibility_from(self.clock_auto, "value")
+                    self.clock_auto.on_value_change(self._toggle_clock_auto)
+                    self.clock_iv.on_value_change(self._clock_interval)
+                T("멜론 서버 시간에 PC 시계를 맞춥니다 (오차 약 0.02초). 시간을 바꾸려면 관리자 권한이 필요해 Windows 확인창이 "
+                  "뜹니다 → [예]. PC가 빠르면 오픈 전에 눌려 '올바른 접근이 아닙니다'가, 느리면 예매하기가 그만큼 늦게 열립니다.\n"
+                  "수동: 필요할 때 [서버 시간에 맞추기]를 누릅니다. 상시: 런처가 켜지면 바로 맞추고 정한 간격마다 다시 확인해 "
+                  "어긋나면 맞춥니다 (Windows 자동 동기화가 다시 바꿔도 되돌림). 확인창은 상시를 켤 때·런처를 켤 때 한 번만 뜹니다.",
+                  "p", "note").style("white-space:pre-line")
+                E("div").style("height:22px")
+
+                self._group("이 컴퓨터")
+                with E("div", "grp"):
+                    with E("div", "row has-ic"):
+                        with E("span", "tile").style("background:var(--blue)"):
+                            ui.icon({"windows": "window", "macos": "laptop_mac", "linux": "terminal"}[info["system"]])
+                        T(info["label"], "span", "name")
+                        T("지원됨", "span", "meta ok")
+                    with E("div", "row"):
+                        T("데이터 폴더", "span", "k")
+                        T(str(DATA_DIR), "span", "v")
+                    with E("div", "row"):
+                        T("프로그램 폴더", "span", "k")
+                        T(str(ROOT), "span", "v")
+                E("div").style("height:22px")
+
+                self._group("패키지 업데이트")
+                with E("div", "grp"):
+                    with E("div", "row action") as self.btn_sync:
+                        ui.icon("system_update")
+                        T("패키지 업데이트 (uv sync)")
+                    self.btn_sync.on("click", self.uv_sync)
+                    self.sync_log = T("", "div", "term")
+                T("처음 설치는 install 스크립트가 이미 했습니다. 새 버전을 받은 뒤에 누르세요. 실행 중이라 일부 파일을 바꾸지 "
+                  "못하면 런처를 종료하고 install 스크립트를 다시 실행하세요.", "p", "note")
+                E("div").style("height:22px")
+
+                with E("div", "sec-h").style("cursor:default"):
+                    T("환경 점검", "h2")
+                    with E("span", "r"):
+                        self.btn_check = T("다시 점검", "span", "link").on("click", lambda: self.run_checks(True))
+                self.checks = E("div", "grp chk")
+                self.summary = T("점검 중…", "p", "note")
                 E("div").style("height:22px")
 
                 self._group("v1 설정 가져오기 (선택)")
@@ -1505,10 +1999,131 @@ class SetupPage:
                 T("설치·환경")
         ui.timer(0.1, lambda: self.run_checks(False), once=True)
         ui.timer(0.2, self.refresh_shortcut, once=True)
+        ui.timer(0.3, self.check_clock, once=True)
+        ui.timer(2.0, self._paint_agent)
+        ui.timer(0.1, self._paint_agent, once=True)
+
+    def _paint_agent(self) -> None:
+        """상시 맞추기 도우미 상태 (clock_state.json)."""
+        on = bool(self.clock_auto.value)
+        st = clock_sync.read_state(DATA_DIR)
+        alive = clock_sync.pid_alive(st.get("agent_pid"))
+        if not on:
+            txt, cls = "꺼짐 - 수동으로 [서버 시간에 맞추기]를 누릅니다", "meta"
+        elif not alive:
+            txt, cls = "켜져 있지만 도우미가 돌고 있지 않음 - 스위치를 껐다 켜세요 (Windows 확인창에서 [예])", "meta no"
+        elif st.get("checking") and not st.get("last"):
+            txt, cls = "켜짐 · 첫 확인 중…", "meta"
+        else:
+            res = st.get("result")
+            what = {"ok": "맞춤", "near": "바꿀 필요 없음", "dry-run": "시험 모드라 바꾸지 않음",
+                    "error": f"측정 실패({st.get('error')})"}.get(res, f"실패({res})")
+            off = (st.get("after") or st.get("before") or {}).get("offset")
+            now_txt = f" · 지금 {clock_sync.describe(off)}" if off is not None else ""
+            nxt = "확인 중…" if st.get("checking") else (f"다음 {fmt_clock(st['next'])}" if st.get("next") else "")
+            txt = (f"켜짐 · {st.get('interval_min', '?')}분마다 · 마지막 {fmt_clock(st['last'])} {what}{now_txt} · {nxt}"
+                   if st.get("last") else "켜짐")
+            cls = "meta ok" if res in ("ok", "near", "dry-run") else "meta no"
+        if self.clock_agent.text != txt:
+            self.clock_agent.text = txt
+            setcls(self.clock_agent, cls)
+
+    def _set_auto_quiet(self, v: bool) -> None:
+        self._clock_quiet = True
+        try:
+            self.clock_auto.value = v
+        finally:
+            self._clock_quiet = False
+
+    async def _toggle_clock_auto(self, e) -> None:
+        if getattr(self, "_clock_quiet", False):
+            return
+        on = bool(e.value)
+        clock_sync.save_settings(DATA_DIR, clock_auto=on)
+        if on:
+            if sys.platform != "win32" and os.environ.get("GMS_CLOCK_DRYRUN") != "1":
+                ui.notify("이 기능은 Windows 에서만 됩니다", type="warning")
+                clock_sync.save_settings(DATA_DIR, clock_auto=False)
+                self._set_auto_quiet(False)
+                return
+            self.clock_agent.text = "도우미를 켜는 중… Windows 확인창이 뜨면 [예]를 누르세요"
+            r = await ng_run.io_bound(clock_sync.start_agent, DATA_DIR, os.getpid())
+            if r in ("ok", "running"):
+                ui.notify("상시 맞추기를 켰습니다 - 지금 맞추고 정한 간격마다 다시 확인합니다", type="positive")
+            else:
+                clock_sync.save_settings(DATA_DIR, clock_auto=False)
+                self._set_auto_quiet(False)
+                ui.notify("Windows 확인창에서 취소해 켜지 않았습니다" if r == "cancelled" else f"도우미를 켜지 못했습니다 ({r})",
+                          type="warning")
+        else:
+            ui.notify("상시 맞추기를 껐습니다 (도우미는 몇 초 안에 끝남)")
+        self._paint_agent()
+
+    def _clock_interval(self, e) -> None:
+        try:
+            v = int(e.value)
+        except (TypeError, ValueError):
+            return
+        lo, hi = clock_sync.INTERVAL_RANGE
+        if lo <= v <= hi:
+            clock_sync.save_settings(DATA_DIR, clock_interval_min=v)
+
+    def _show_clock(self, m: Optional[dict], extra: str = "") -> None:
+        if not m:
+            self.clock_state.text = "측정 실패 (인터넷 연결 확인)" + extra
+            setcls(self.clock_state, "meta no")
+            return
+        off = m["offset"]
+        ok = abs(off) < 0.2
+        self.clock_state.text = f"{clock_sync.describe(off)} (오차 ±{(m['hi'] - m['lo']) / 2:.2f}초){extra}"
+        setcls(self.clock_state, "meta " + ("ok" if ok else "no"))
+
+    async def check_clock(self) -> None:
+        self.clock_state.text = "측정 중… (약 8초)"
+        setcls(self.clock_state, "meta")
+        try:
+            m = await ng_run.io_bound(clock_sync.measure)
+        except Exception as e:  # noqa: BLE001
+            log.info("시계 측정 실패: %s", e)
+            m = None
+        self._show_clock(m)
+
+    async def sync_clock(self) -> None:
+        if sys.platform != "win32":
+            ui.notify("이 기능은 Windows 에서만 됩니다. macOS/Linux 는 시스템 설정의 자동 시간 맞추기를 쓰세요", type="warning")
+            return
+        set_disabled(self.btn_clock_sync, True)
+        self.clock_state.text = "맞추는 중… 측정 뒤 Windows 확인창이 뜨면 [예]를 누르세요"
+        setcls(self.clock_state, "meta")
+        try:
+            r = await ng_run.io_bound(clock_sync.sync)
+        except Exception as e:  # noqa: BLE001
+            log.warning("서버 시간에 맞추기 실패: %s", e)
+            r = {"result": f"failed:{e.__class__.__name__}", "before": None, "after": None}
+        finally:
+            set_disabled(self.btn_clock_sync, False)
+        res = r["result"]
+        if res == "ok":
+            self._show_clock(r["after"], f" · 맞춤 (전: {clock_sync.describe(r['before']['offset'])})")
+            ui.notify("PC 시계를 서버 시간에 맞췄습니다", type="positive")
+        elif res == "near":
+            self._show_clock(r["before"], " · 바꿀 필요 없음")
+            ui.notify("이미 서버 시간과 거의 같습니다", type="info")
+        elif res == "cancelled":
+            self._show_clock(r["before"], " · 취소됨")
+            ui.notify("Windows 확인창에서 취소해 바꾸지 않았습니다", type="warning")
+        else:
+            self._show_clock(r.get("before"), f" · 실패 ({res})")
+            ui.notify(f"시계를 바꾸지 못했습니다 ({res})", type="negative")
 
     async def refresh_shortcut(self) -> None:
         found = await ng_run.io_bound(shortcuts.existing)
-        if found:
+        broken = await ng_run.io_bound(shortcuts.stale, found) if found else []
+        if broken:
+            self.shortcut_state.text = "있지만 깨짐 (실행 파일 이름이 바뀜) - 아래 [바로가기 다시 만들기]를 누르세요 · " +                 ", ".join(str(p) for p in broken)
+            setcls(self.shortcut_state, "meta no")
+            self.shortcut_btn.text = "바로가기 다시 만들기"
+        elif found:
             self.shortcut_state.text = "있음 · " + ", ".join(str(p) for p in found)
             setcls(self.shortcut_state, "meta ok")
             self.shortcut_btn.text = "바로가기 다시 만들기 (아이콘 갱신)"

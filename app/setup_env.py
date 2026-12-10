@@ -1,7 +1,7 @@
 """환경 점검 (I1 설치 화면의 백엔드 · `python -m app.setup_env` 콘솔 점검).
 
 OS·CPU 감지 → Python·패키지·uv → 브라우저(Chrome / 없으면 Chrome for Testing) → ChromeDriver → 데이터 폴더.
-OCR(torch/mmcv/mmocr)은 쓰지 않으므로 GPU 감지는 하지 않는다 (2026-12-04 결정).
+OCR(fixed6)은 제품 흐름에서 쓰지 않으므로 GPU 감지는 하지 않는다 (2026-12-04 결정).
 """
 from __future__ import annotations
 
@@ -15,9 +15,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, List, Optional
 
-from .paths import DATA_DIR, PROFILES_DIR, ROOT
+from .paths import DATA_DIR, ENV_DIR, PROFILES_DIR, ROOT
 
 REQUIRED = ["selenium", "nicegui", "pydantic", "requests", "platformdirs"]
+# 설치 확인 (2026-12-08: 다른 PC에서 bidict·numpy 파일 일부가 빠진 채 설치돼 런처·보안문자 표시가 실패) — 실제로 불러와 본다.
+# 하위 모듈까지 불러와야 빠진 파일이 드러난다 (numpy 는 numpy._utils, socketio 는 bidict 등)
+IMPORT_CHECK = ["selenium.webdriver", "nicegui", "socketio", "bidict", "pydantic", "requests", "platformdirs",
+                "numpy", "cv2", "onnxruntime"]
 MIN_PY = (3, 10)
 
 
@@ -95,12 +99,13 @@ def check_python() -> Check:
 
 def check_packages() -> List[Check]:
     out = []
-    for name in REQUIRED:
+    for name in REQUIRED + [n for n in ("numpy", "cv2", "onnxruntime") if n not in REQUIRED]:
         try:
             mod = importlib.import_module(name)
             out.append(Check(f"패키지 {name}", True, _ver(mod)))
-        except ImportError as e:
-            out.append(Check(f"패키지 {name}", False, str(e), "[패키지 업데이트] 버튼(uv sync)을 누르세요"))
+        except Exception as e:  # noqa: BLE001 — 빠진 파일 등
+            out.append(Check(f"패키지 {name}", False, str(e), "[패키지 업데이트] 버튼(uv sync)을 누르세요. 그래도 같으면 런처를 닫고 "
+                                                               "install 스크립트를 다시 실행하세요 (깨진 설치를 캐시 없이 다시 설치)"))
     return out
 
 
@@ -164,7 +169,7 @@ def check_profiles_dir() -> Check:
 
 def find_uv() -> Optional[str]:
     """uv 실행 파일 위치. `uv run` 으로 실행되면 UV 환경변수에 경로가 들어 있다.
-    install.bat 이 막 설치한 경우 PATH가 아직 갱신되지 않았을 수 있어 기본 설치 위치도 본다."""
+    windows_install.bat 이 막 설치한 경우 PATH가 아직 갱신되지 않았을 수 있어 기본 설치 위치도 본다."""
     cands = [os.environ.get("UV"), shutil.which("uv")]
     home = Path.home()
     cands += [str(home / ".local/bin" / n) for n in ("uv.exe", "uv")]
@@ -175,7 +180,7 @@ def find_uv() -> Optional[str]:
 def check_uv() -> Check:
     p = find_uv()
     if not p:
-        return Check("uv", False, "PATH에서 uv를 찾지 못함", "install 스크립트(install.bat / install.command / install.sh)를 실행하면 uv를 설치합니다")
+        return Check("uv", False, "PATH에서 uv를 찾지 못함", "install 스크립트(windows_install.bat / mac_install.command / linux_install.sh)를 실행하면 uv를 설치합니다")
     try:
         r = subprocess.run([p, "--version"], capture_output=True, text=True, timeout=10,
                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -201,8 +206,26 @@ def run_all(include_driver: bool = True, progress: Optional[Callable[[Check], No
 
 def uv_sync_command() -> List[str]:
     """[설치/업데이트] 버튼이 실행할 명령. 런처 실행 중에도 패키지를 갱신할 수 있게 --inexact 사용."""
-    return [find_uv() or "uv", "sync", "--inexact", "--project", str(ROOT)]
+    return [find_uv() or "uv", "sync", "--inexact", "--project", str(ENV_DIR)]
 
+
+def check_imports(names=IMPORT_CHECK) -> List[str]:
+    """설치된 패키지를 실제로 불러와 본다. 실패한 '모듈: 오류' 목록 (비었으면 정상)."""
+    bad = []
+    for name in names:
+        try:
+            importlib.import_module(name)
+        except Exception as e:  # noqa: BLE001 — 빠진 파일·DLL 등 무엇이든 '깨진 설치'
+            bad.append(f"{name}: {e.__class__.__name__}: {e}")
+    return bad
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--imports"]:   # 설치 스크립트가 부름: 깨졌으면 종료 코드 1
+    broken = check_imports()
+    for b in broken:
+        print("[깨짐] " + b)
+    print("설치 확인: " + ("정상" if not broken else f"{len(broken)}개 패키지를 불러오지 못함"))
+    sys.exit(1 if broken else 0)
 
 if __name__ == "__main__":
     bad = 0

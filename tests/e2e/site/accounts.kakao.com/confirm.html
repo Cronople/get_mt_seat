@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>카카오계정 로그인 확인</title>
+<p>카카오톡으로 로그인 확인 메세지가 전송되었습니다.</p>
+<!-- 실제: 처음엔 로딩 표시, 약 15초 뒤 [확인]. 휴대폰 승인을 늦게 하면 저절로 넘어가지 않는다 → [확인]을 눌러야 함 -->
+<button class="btn_g" type="button" style="display:none" onclick="location.href='../kauth.kakao.com/oauth/authorize.html'">확인</button>
+<button type="button" class="link_more">카카오톡 메세지가 오지 않아요!</button>
+<script>setTimeout(() => { document.querySelector('.btn_g').style.display = 'inline'; }, 2000);</script>

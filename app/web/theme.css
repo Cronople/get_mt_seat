@@ -44,6 +44,7 @@ body{font-family:var(--font)!important;font-size:14px;line-height:1.43;-webkit-f
 .pill:hover{background:var(--fill2)!important}
 .pill.blue{background:var(--blue)!important;color:#fff!important}
 .pill.red{background:var(--tint-red)!important;color:var(--red)!important}
+.pill.kakao{background:#fee500!important;color:#191600!important;margin-top:12px}
 .pill.redfill{background:var(--red)!important;color:#fff!important}
 .pill[disabled],.pill.off{opacity:.4;pointer-events:none}
 .pill .q-icon{font-size:16px}
@@ -72,10 +73,20 @@ body{font-family:var(--font)!important;font-size:14px;line-height:1.43;-webkit-f
 .pi .s{font-size:11.5px;color:var(--label2);white-space:nowrap;display:flex;gap:5px;align-items:center;min-width:0}
 .pi .s span:first-of-type{overflow:hidden;text-overflow:ellipsis}
 .pi .s .num{margin-left:auto}
-.pi .s.run{color:var(--green)} .pi .s.me{color:var(--orange)} .pi .s.err{color:var(--red)}
+.pi .s.run{color:var(--green)} .pi .s.me{color:var(--orange)} .pi .s.err,.pi .s.stop{color:var(--red)}
 .pi.on{background:var(--sel)!important;color:#fff}
-.pi.on .ic{background:rgba(255,255,255,.22);color:#fff}
-.pi.on .s{color:rgba(255,255,255,.88)!important}
+.pi.on .ic{background:rgba(255,255,255,.92);color:#fff}
+.pi.on .s{color:rgba(255,255,255,.88)}
+/* 선택된 프로필(파란 배경)에서도 상태 색이 보이도록 밝은 같은 계열 색 (2026-12-08: 흰색으로 덮여 색이 사라지던 문제) */
+.pi.on .s.run{color:#b9f6c9} .pi.on .s.me{color:#ffd9a6} .pi.on .s.err,.pi.on .s.stop{color:#ffc9c5}
+/* 프로필 표시등 (음표 아이콘 자리): 초록 정상 작동 · 노랑 대기 · 주황 직접 할 차례 · 빨강 중지(크롬 켜짐) · 회색 중지(크롬 꺼짐) · 파랑 완료 */
+.pi .ic .lamp{width:12px;height:12px;border-radius:50%;display:block;background:var(--label3);transition:background .2s}
+.lamp.green{background:var(--green)!important;box-shadow:0 0 6px var(--green)}
+.lamp.yellow{background:#ffcc00!important;box-shadow:0 0 6px #ffcc00}
+.lamp.orange{background:var(--orange)!important;box-shadow:0 0 6px var(--orange);animation:gms-bl 1.2s ease-in-out infinite}
+.lamp.red{background:var(--red)!important}
+.lamp.gray{background:var(--label3)!important}
+.lamp.blue{background:var(--blue)!important;box-shadow:0 0 6px var(--blue)}
 .pi .more{display:none!important}
 .side .empty{padding:8px;color:var(--label2);font-size:12.5px}
 .side .foot{margin-top:auto;padding:10px 8px 0;font-size:11.5px;color:var(--label3)}
@@ -204,6 +215,8 @@ body{font-family:var(--font)!important;font-size:14px;line-height:1.43;-webkit-f
 @keyframes gms-blink{from{opacity:1}to{opacity:.35}}
 .demo-legend{margin-top:8px;font-size:11px;color:var(--label3)}
 .zitem .zno{width:20px;color:var(--label2);font-variant-numeric:tabular-nums;flex:none}
+.zitem .znone{color:var(--label2);font-style:italic}
+.zitem .zgrade{display:inline-block;margin-right:8px;padding:1px 7px;border-radius:6px;background:var(--fill);color:var(--label2);font-size:12px;font-weight:600}
 .zitem .iconbtn{width:28px;height:28px}
 .zitem .iconbtn[disabled]{opacity:.25;pointer-events:none}
 .zitem .iconbtn.del{color:var(--red)!important}
@@ -221,12 +234,12 @@ body{font-family:var(--font)!important;font-size:14px;line-height:1.43;-webkit-f
 .card .clock{margin-left:auto;text-align:right;flex:none}
 .card .clock b{display:block;font-size:30px;font-weight:600;letter-spacing:-.01em;line-height:1.1}
 .card .clock small{color:var(--label2);font-size:12px}
-.prog{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin-top:18px}
+.prog{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:5px;margin-top:18px}
 .ps .cap{height:5px;border-radius:3px;background:var(--fill2)}
 .ps.done .cap{background:var(--blue)}
 .ps.now .cap{background:linear-gradient(90deg,var(--green) 50%,var(--fill2) 50%)}
 .card.me .ps.now .cap{background:var(--orange)}
-.ps b{display:block;font-size:12.5px;font-weight:600;margin-top:7px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ps b{display:block;font-size:11.5px;font-weight:600;margin-top:7px;line-height:1.25;word-break:keep-all;overflow:hidden}
 .ps:not(.done):not(.now) b{color:var(--label2);font-weight:500}
 .ps small{display:block;font-size:11.5px;color:var(--label3)}
 .ps small.me{color:var(--orange)}
@@ -332,3 +345,13 @@ kbd{font-family:var(--font);font-size:12px;background:var(--fill);border-radius:
   .runfab .pill.red{background:var(--red)!important;color:#fff!important;box-shadow:0 6px 20px rgba(255,59,48,.3)}
   .runfab .pill.blue{box-shadow:0 6px 20px rgba(0,122,255,.3)}
 }
+
+/* 보안문자 입력 카드 (실행 화면, 2026-12-08) */
+.capcard{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:14px;padding:14px;border-radius:12px;background:var(--fill);border:1px solid var(--orange)}
+.capcard .capimg{width:240px;max-width:100%;height:auto;border-radius:6px;background:#fff}
+.capcard .capin{flex:1;min-width:220px;display:flex;flex-direction:column;gap:6px}
+.capcard .caprow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.capcard .capbox{width:150px}
+.capcard .capbox input{font-size:18px;letter-spacing:2px;text-transform:uppercase}
+.capcard .caperr{color:var(--red);font-size:13px;font-weight:600}
+.capcard .capnote{color:var(--label2);font-size:12px}

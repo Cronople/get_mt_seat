@@ -18,6 +18,7 @@ from platformdirs import user_data_dir
 
 APP_NAME = "get_mt_seat"
 ROOT = Path(__file__).resolve().parent.parent
+ENV_DIR = ROOT / "environments"   # pyproject.toml · uv.lock · .venv (2026-12-08 사용자 요청으로 루트에서 옮김)
 DATA_DIR = Path(os.environ.get("GMS_DATA") or user_data_dir(APP_NAME, appauthor=False, roaming=False))
 PROFILES_DIR = DATA_DIR / "profiles"
 LOGS_DIR = DATA_DIR / "logs"
@@ -36,6 +37,22 @@ def safe_name(name: str) -> str:
 
 def profile_log_dir(profile: str) -> Path:
     return LOGS_DIR / safe_name(profile)
+
+
+def kakao_confirm_flag(profile: str) -> Path:
+    """런처 [카카오 인증 완료] → 실행 중인 프로세스로 보내는 신호 파일 (있으면 [확인]을 누르고 지운다)."""
+    return profile_log_dir(profile) / "kakao_confirm.flag"
+
+
+def captcha_image_file(profile: str) -> Path:
+    """실행 중 보안문자 그림 → 런처 [실행] 화면 입력 카드 (2026-12-08 사용자 요청). {key, img(data URL), err, at}. 보안문자가 사라지면 지움."""
+    return profile_log_dir(profile) / "captcha.json"
+
+
+def captcha_answer_file(profile: str) -> Path:
+    """런처에서 사용자가 입력한 보안문자 글자 → 실행 중 프로세스가 크롬 입력칸에 넣고 [입력완료]를 누른 뒤 지운다.
+    '__reload__' 이면 [새로고침]만 누른다."""
+    return profile_log_dir(profile) / "captcha_answer.txt"
 
 
 def chrome_profile_dir(profile: str) -> Path:

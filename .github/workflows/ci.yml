@@ -15,21 +15,22 @@ jobs:
     timeout-minutes: 20
     env:
       PYTHONIOENCODING: utf-8
+      E2E_JOBS: "2"   # e2e 시나리오 동시 실행 수 (러너 CPU 2개)
       # 프로그램이 여는 크롬은 일반 창(headless 비활성화)이므로 리눅스에서는 가상 화면(xvfb)에서 e2e를 돌린다
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - uses: browser-actions/setup-chrome@v1
       - name: 패키지 설치
-        run: uv sync
+        run: uv sync --project environments
       - name: 환경 점검
-        run: uv run python -m app.setup_env
+        run: uv run --project environments python -m app.setup_env
       - name: 단위 테스트
-        run: uv run pytest -p no:logging
+        run: uv run --project environments pytest -p no:logging
       - name: e2e (보조 흐름, 가짜 사이트)
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run python tests/e2e/run_e2e.py
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run --project environments python tests/e2e/run_e2e.py
       - name: e2e (웹 런처)
-        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run python tests/e2e/run_web_e2e.py e2e-shots
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} uv run --project environments python tests/e2e/run_web_e2e.py e2e-shots
       - name: 스크린샷 보관
         if: always()
         uses: actions/upload-artifact@v4

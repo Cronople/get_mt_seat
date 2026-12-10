@@ -286,7 +286,7 @@ def solvingCaptcha(driver, presetData, recog_model):
     _log = presetData['logLevel']
 
     if presetData['device'] != 'hand':
-        from .recognize_word import recognizing  # [비활성] 2026-12-04 저장소 루트 ocr/ 로 이동됨
+        from .recognize_word import recognizing  # [비활성] 2026-12-04 · 2026-12-07 fixed6(ONNX) 로 교체, 테스트(tests/test_ocr_fixed6.py)에서만 검증
 
     if presetData['device'] == 'hand':
         wait_stack = 31

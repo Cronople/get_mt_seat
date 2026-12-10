@@ -1,6 +1,6 @@
 """바탕화면·앱 메뉴 바로가기 만들기 (I1 설치 화면에서 사용).
 
-- Windows : 바탕화면에 .lnk (대상: run.bat)
+- Windows : 바탕화면에 .lnk (대상: windows_run.bat)
 - macOS   : ~/Applications/get_mt_seat.app (실행 스크립트를 감싼 최소 앱 번들)
 - Linux   : ~/.local/share/applications/get_mt_seat.desktop (+ 바탕화면 폴더가 있으면 복사)
 """
@@ -28,7 +28,7 @@ def _uv() -> str:
 
 def launch_shell_command(root: Path = ROOT) -> str:
     """POSIX 바로가기가 실행할 명령."""
-    return f"cd {shlex.quote(str(root))} && exec {shlex.quote(_uv())} run python -m app"
+    return f"cd {shlex.quote(str(root))} && exec {shlex.quote(_uv())} run --project environments python -m app"
 
 
 def mac_bundle_files(root: Path = ROOT) -> dict:
@@ -86,6 +86,24 @@ def existing(target_dir: Optional[Path] = None) -> List[Path]:
     return [p for p in expected_paths(target_dir) if p.exists()]
 
 
+def stale(paths: List[Path]) -> List[Path]:
+    """대상 파일이 없는 Windows 바로가기 (2026-12-08: run.bat → windows_run.bat 로 이름이 바뀌어 예전 바로가기가 깨짐)."""
+    out = []
+    for p in paths:
+        if sys.platform != "win32" or p.suffix != ".lnk":
+            continue
+        try:
+            r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                f"(New-Object -ComObject WScript.Shell).CreateShortcut('{str(p).replace(chr(39), chr(39) * 2)}').TargetPath"],
+                               capture_output=True, text=True, timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            t = r.stdout.strip()
+            if t and not Path(t).exists():
+                out.append(p)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return out
+
+
 def windows_desktop_dir() -> Optional[Path]:
     """OneDrive로 옮겨진 바탕화면도 찾도록 셸에 묻는다."""
     try:
@@ -113,7 +131,7 @@ def create(target_dir: Optional[Path] = None, root: Path = ROOT) -> List[Path]:
             "if ($env:GMS_ICON) { $s.IconLocation=$env:GMS_ICON + ',0' };$s.Save()"
         )
         icon = ICON["win32"]
-        env = {**os.environ, "GMS_LNK": str(lnk), "GMS_TARGET": str(root / "run.bat"), "GMS_WD": str(root),
+        env = {**os.environ, "GMS_LNK": str(lnk), "GMS_TARGET": str(root / "windows_run.bat"), "GMS_WD": str(root),
                "GMS_ICON": str(icon) if icon.exists() else ""}
         r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], env=env, capture_output=True,
                            text=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

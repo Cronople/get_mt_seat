@@ -19,11 +19,12 @@
 
 | OS | 실행할 파일 | 비고 |
 |---|---|---|
-| Windows | `install.bat` 더블클릭 | |
-| macOS | `install.command` 더블클릭 | 처음 한 번은 **우클릭 → 열기** (인터넷에서 받은 파일 보호 때문) |
-| Linux | 터미널에서 `sh install.sh` | |
+| Windows | `windows_install.bat` 더블클릭 | |
+| macOS | `mac_install.command` 더블클릭 | 처음 한 번은 **우클릭 → 열기** (인터넷에서 받은 파일 보호 때문) |
+| Linux | 터미널에서 `sh linux_install.sh` | |
 
-설치 스크립트는 ① uv 설치(없으면) ② 패키지 설치(`uv sync`) ③ **설치 화면을 브라우저로 엽니다**.
+설치 스크립트는 ① uv 설치(없으면) ② 패키지 설치(`uv sync --project environments`) ③ **설치 화면을 브라우저로 엽니다**.
+패키지 목록(`pyproject.toml`·`uv.lock`)과 가상환경(`.venv`)은 `environments/` 폴더에 있습니다.
 설치 화면에서: OS 자동 감지 → 환경 점검(크롬·드라이버 등, 문제가 있으면 OS에 맞는 해결 방법 표시) → **바로가기 만들기** → 런처로 이동.
 
 - 크롬이 없어도 동작합니다 (Selenium이 Chrome for Testing을 자동으로 받아 사용). 로그인 유지 등을 위해 일반 크롬 설치를 권장합니다.
@@ -31,7 +32,7 @@
 
 ## 실행
 
-바로가기, 또는 `run.bat`(Windows) / `run.command`(macOS) / `sh run.sh`(Linux).
+바로가기, 또는 `windows_run.bat`(Windows) / `mac_run.command`(macOS) / `sh linux_run.sh`(Linux).
 런처가 **브라우저 탭**으로 열립니다. 함께 뜨는 콘솔 창을 닫으면 런처가 종료됩니다.
 
 화면 (Apple 스타일, 라이트·다크는 시스템 설정을 따름 — 시안: `../docs/design/`):
@@ -72,15 +73,18 @@
 
 ## 명령줄
 
+프로그램 폴더에서 (`--project environments` 대신 환경변수 `UV_PROJECT=environments` 를 써도 됨):
+
 ```
-uv run python -m app                 # 런처 (브라우저)
-uv run python -m app setup           # 설치·환경 화면
-uv run python -m app run <프로필> -l 2   # 런처 없이 실행 (로그 레벨 1~4)
-uv run python -m app migrate         # 프로그램 폴더의 data/*.txt(v1) → 프로필 JSON
-uv run python -m app.setup_env       # 콘솔 환경 점검
-uv run pytest                        # 단위 테스트
-uv run python tests/e2e/run_e2e.py       # 실제 크롬 + 가짜 공연 페이지로 보조 흐름 확인
-uv run python tests/e2e/run_web_e2e.py   # 웹 런처를 실제 크롬으로 조작해 전체 흐름 확인
+uv sync --project environments       # 패키지 설치·업데이트
+uv run --project environments python -m app                 # 런처 (브라우저)
+uv run --project environments python -m app setup           # 설치·환경 화면
+uv run --project environments python -m app run <프로필> -l 2   # 런처 없이 실행 (로그 레벨 1~4)
+uv run --project environments python -m app migrate         # 프로그램 폴더의 data/*.txt(v1) → 프로필 JSON
+uv run --project environments python -m app.setup_env       # 콘솔 환경 점검
+uv run --project environments pytest   # 단위 테스트 (설정: pytest.ini)
+uv run --project environments python tests/e2e/run_e2e.py [이름 일부] [-j 4]  # 실제 크롬 + 가짜 공연 페이지로 보조 흐름 확인 (기본 4개씩 동시, 약 3분)
+uv run --project environments python tests/e2e/run_web_e2e.py   # 웹 런처를 실제 크롬으로 조작해 전체 흐름 확인
 ```
 
 환경변수: `GMS_DATA`(데이터 폴더 변경) · `GMS_NO_BROWSER=1`(브라우저 자동 열기 끔) · `GMS_PORT` · `GMS_IDLE_EXIT`(초)
@@ -108,10 +112,14 @@ app/
     essentialDef.py 공통 함수 (printL·send_message 는 logging·notify 로 연결)
     flow.py, ticketSearch.py, ticketPay.py, preset.py
                    [비활성화] v1 자동 예매 기능 — 원본 보존, 주석 처리, import 하지 않음
-ocr/               [비활성화] v1 보안문자 OCR — 원본 보존
+    recognize_word.py, fixed6/
+                   [비활성화] 보안문자 OCR (ONNX) — 제품 흐름에서 쓰지 않음, 테스트 단계에서만 검증
+                   (tests/test_ocr_fixed6.py · 샘플 tests/ocr_samples/ · tools/check_ocr.py)
 legacy_ui/, legacy_setup/   v1 설정 화면(QML)·conda 설치 스크립트 (보존용)
 tests/             단위 테스트 · e2e (가짜 공연 사이트)
-install.* / run.*  OS별 부트스트랩 (Windows .bat · macOS .command · Linux .sh)
+windows_* / mac_* / linux_*   OS별 install·run 스크립트 (.bat · .command · .sh)
+environments/      pyproject.toml · uv.lock · .venv (패키지 목록과 가상환경)
+pytest.ini         테스트 설정
 ```
 
 ## v1에서 바뀐 점

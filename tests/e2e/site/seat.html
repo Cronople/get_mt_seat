@@ -1,7 +1,137 @@
-<!doctype html><meta charset="utf-8">
-<svg id="ez_canvas" width="300" height="200">
+<!doctype html><meta charset="utf-8"><title>seat</title>
+<body>
+<script>
+// 예매창 안 배치도(oneStopFrame). 기본: 좌석 4칸이 회색이다가 6초 뒤 2석이 선택 가능(보라)으로.
+// 공연·예매창 주소의 &seatmode=zones : 2026-12-08 실측(214310 onestop.htm) 구조 — 등급 행(tr#gd…) → 구역 목록(li span.area_tit) →
+//   구역을 누르면 '현재 보고 계신 구역은 … 입니다.' + #ez_canvas 좌석(보라 #9176F2 / 회색 #DDDDDD), 좌석을 누르면
+//   #txtSelectSeatInfo '선택한 좌석 총 N석이 선택되었습니다.' 와 [좌석 선택 완료](#nextTicketSelection) 활성. window.nextClicks 기록.
+//   등급 행을 누르면 td 에 .open, 0.3초 뒤 구역 목록이 채워짐(실측처럼 늦게). 다시 누르면 접힘.
+//   &taken=1 : 처음 누른 선택 가능 좌석은 '이미 선택된 좌석입니다.' 안내창 후 회색(이선좌). window.seatClicks = 누른 좌석 번호(rect 순서).
+//   &remain=1 : 구역 이름 뒤에 남은 좌석 수 '22석' (214232 처럼). VIP석에는 '12 층 C 구역'(미끼 — '2층 c' 가 포함됨)이 있다.
+//   등급 행에 실측처럼 색 칩 em.seat_color (VIP #BEA886, 일반석 #9076FF — 좌석 색 #9176F2 와 조금 다름).
+//   &mixed=1 : 214232 처럼 한 구역 배치도에 두 등급 좌석이 같이 — VIP석 목록에도 '2 층 C 구역'이 있고, 2 층 C 의 선택 가능 좌석 중
+//              뒤쪽 오른쪽 끝 3석은 VIP 색(#BEA886). 일반석 좌석은 #9176F2.
+//   &pay=1 : [좌석 선택 완료] 뒤 결제 화면 → 완료 문구. &seatuser=3 : 1석 고른 뒤 [좌석 선택 완료]까지 (사용자 흉내)
+//   &single=1 : 구역 목록 없이 바로 배치도 (아래 코드)
+//   좌석을 다시 누르면 선택이 풀림 (실제처럼). &gap=1 : 2 층 C 맨 뒤 오른쪽에서 두 번째 좌석(58)이 회색 — 연석 시험
+//   [좌석 선택 완료] 뒤 (2026-12-08 사용자 관측):
+//   &confirm=1 : 확인창 '선택하신 좌석등급과 가격이 맞는지 확인해주세요' (확인해야 넘어감)
+//   &steal=1   : 첫 번째에는 안내창 '다른 고객님이 결제 중인 좌석입니다.' — 확인 뒤 그 좌석 회색·선택 0석·등급 목록 접힘 (실측)
+//   &recap=N   : '나중에 입력' 뒤면 처음 N번은 결제 전 보안문자가 다시 뜸 (2초 뒤 사용자가 입력한 셈) — 지나도 좌석 화면 그대로
+//   &oddalert=1: 모르는 안내창 '시험용 모르는 안내' (프로그램은 누르지 않아야 함)
+//   &seatuser=1 : 보안문자 창이 사라지면 일반석 펼침 → 2 층 C 구역 → 좌석 1석 선택. =2 : 그 뒤 Floor 층 F1 구역으로 옮김.
+const q = new URLSearchParams([location.search, parent.location.search,
+  (parent.opener && parent.opener.location.search) || ''].map(s => s.replace(/^\?/, '')).join('&'));
+const NS = 'http://www.w3.org/2000/svg';
+if (q.get('seatmode') !== 'zones') {
+  document.body.innerHTML = `<svg id="ez_canvas" width="300" height="200">
   <rect x="10" y="10" width="10" height="10" fill="#DDDDDD"/><rect x="30" y="10" width="10" height="10" fill="#DDDDDD"/>
   <rect id="r3" x="50" y="10" width="10" height="10" fill="#DDDDDD"/><rect id="r4" x="70" y="10" width="10" height="10" fill="#DDDDDD"/>
-  <rect x="0" y="0" width="5" height="5" fill="none"/>
-</svg>
-<script>setTimeout(() => { r3.setAttribute('fill', '#7C68EE'); r4.setAttribute('fill', '#7C68EE'); }, 6000);</script>
+  <rect x="0" y="0" width="5" height="5" fill="none"/></svg>`;
+  setTimeout(() => { r3.setAttribute('fill', '#7C68EE'); r4.setAttribute('fill', '#7C68EE'); }, 6000);
+} else {
+  const ZONES = {'2 층 C 구역': [22, 60], '2 층 D 구역': [0, 40], 'Floor 층 F1 구역': [3, 30], '12 층 C 구역': [5, 30]};   // [선택 가능, 전체]
+  document.body.innerHTML = `
+  <div id="zoneTxt" class="txt_area"></div>
+  <div id="ez_canvas"><svg xmlns="${NS}" width="480" height="300"></svg></div>
+  <p id="txtSelectSeatInfo">좌석을 선택해 주세요.</p>
+  <table><tbody id="divGradeSummary">
+    <tr id="gd10000" onclick="openGrade(this)"><th class="seat_color"><em class="seat_color seat_vip" style="background-color:#BEA886"></em></th><td class="seat_name">VIP석</td><td class="price">165,000원</td><td class="area_info">좌석보기</td></tr>
+    <tr class="box_list_area" style="display:none"><td colspan="5"><div class="list_area"><ul data-items='[["li10000FloorF1","Floor 층 F1 구역"],["li1000012C","12 층 C 구역"]${q.get('mixed') === '1' ? ',["li100002C","2 층 C 구역"]' : ''}]'></ul></div></td></tr>
+    <tr id="gd10008" onclick="openGrade(this)"><th class="seat_color"><em class="seat_color seat_vip" style="background-color:#9076FF"></em></th><td class="seat_name">일반석</td><td class="price">143,000원</td><td class="area_info">좌석보기</td></tr>
+    <tr class="box_list_area" style="display:none"><td colspan="5"><div class="list_area"><ul data-items='[["li100082C","2 층 C 구역"],["li100082D","2 층 D 구역"]]'></ul></div></td></tr>
+  </tbody></table>
+  <a href="#" id="nextTicketSelection" class="btnOne">좌석 선택 완료</a>`;
+  const svg = document.querySelector('#ez_canvas svg');
+  const bg = document.createElementNS(NS, 'rect');
+  ['x', 'y', 'width', 'height'].forEach((k, i) => bg.setAttribute(k, [0, 0, 480, 300][i]));
+  bg.setAttribute('fill', 'none'); svg.appendChild(bg);
+  window.nextClicks = 0; window.picked = 0; window.seatClicks = []; let takenLeft = q.get('taken') === '1' ? 1 : 0;
+  document.getElementById('nextTicketSelection').onclick = e => { e.preventDefault(); window.nextClicks++;
+    // &pay=1 : [좌석 선택 완료] 뒤 실제처럼 배치도가 사라지고 가격·결제 화면 → 3초 뒤 '예매가 완료되었습니다'
+    // &recap=1 : '나중에 입력' 을 눌렀던 예매창이면 첫 [좌석 선택 완료]에 결제 전 보안문자가 다시 뜨고(2초 뒤 사용자가 입력한 셈),
+    //            지나도 좌석 화면 그대로 → [좌석 선택 완료]를 한 번 더 눌러야 넘어감 (2026-12-08 사용자 확인)
+    if (q.get('oddalert') === '1') { alert('시험용 모르는 안내'); return; }
+    if (+q.get('recap') > 0 && parent.laterClicks && (window.recapN || 0) < +q.get('recap')) {
+      window.recapN = (window.recapN || 0) + 1;
+      const cert = parent.document.getElementById('certification');
+      cert.style.display = 'block';
+      setTimeout(() => { cert.style.display = 'none'; }, 2000);
+      return;
+    }
+    if (q.get('steal') === '1' && !window.stolen) {
+      window.stolen = true;
+      alert('다른 고객님이 결제 중인 좌석입니다.');
+      // 실측 214232 (2026-12-08 두 계정): 확인 뒤 배치도를 다시 그림 — 그 좌석은 회색, 선택은 풀림(0석), 등급 목록은 접힘
+      svg.querySelectorAll("rect[stroke-width='2']").forEach(r => { r.setAttribute('fill', '#DDDDDD'); r.setAttribute('stroke-width', 0); });
+      window.picked = 0;
+      document.getElementById('txtSelectSeatInfo').textContent = '좌석을 선택해 주세요.';
+      document.querySelectorAll('#divGradeSummary tr[id^=gd]').forEach(tr => { if (tr.querySelector('.open')) openGrade(tr); });
+      return;
+    }
+    if (q.get('confirm') === '1' && !confirm('선택하신 좌석등급과 가격이 맞는지 확인해주세요')) return;
+    // &pay=2 : 실제 구조의 가격선택(stepTicket.html) → 배송/결제(stepDelvy.html)
+    if (q.get('pay') === '2' && window.picked) { sessionStorage.setItem('gmsPicked', String(window.picked)); location.href = 'stepTicket.html'; return; }
+    if (q.get('pay') === '1' && window.picked) {
+      document.body.innerHTML = '<h3>가격/할인 선택</h3><p>결제 수단을 고르세요</p>';
+      setTimeout(() => { document.body.innerHTML += '<p>예매가 완료되었습니다.</p>'; }, 3000);
+    } };
+  window.openGrade = tr => {
+    const box = tr.nextElementSibling, ul = box.querySelector('ul');
+    const open = !tr.querySelector('.open');
+    tr.querySelectorAll('td').forEach(td => td.classList.toggle('open', open));
+    box.style.display = open ? '' : 'none';
+    box.querySelector('.list_area').classList.toggle('listOn', open);
+    if (open && !ul.children.length) setTimeout(() => {
+      JSON.parse(ul.dataset.items).forEach(([id, name]) => {
+        const li = document.createElement('li'); li.id = id; li.innerHTML = `<span class="area_tit">${name}</span>` + (q.get('remain') === '1' ? ` <span class="seat_remain">${ZONES[name][0]}석</span>` : '');
+        li.onclick = () => selectedBlock(li, name); ul.appendChild(li); });
+    }, 300);
+  };
+  window.selectedBlock = (li, name) => {
+    const [avail, total] = ZONES[name];
+    [...svg.querySelectorAll('rect')].slice(1).forEach(r => r.remove());
+    for (let i = 0; i < total; i++) {
+      const r = document.createElementNS(NS, 'rect');
+      r.setAttribute('x', 10 + (i % 15) * 14); r.setAttribute('y', 10 + Math.floor(i / 15) * 14);
+      r.setAttribute('width', 11); r.setAttribute('height', 11); r.setAttribute('stroke', '#000'); r.setAttribute('stroke-width', 0);
+      r.setAttribute('fill', (q.get('gap') === '1' && name === '2 층 C 구역' && i === 58) ? '#DDDDDD' : i >= total - avail ? (q.get('mixed') === '1' && name === '2 층 C 구역' && i >= total - 3 ? '#BEA886' : '#9176F2') : '#DDDDDD');
+      r.addEventListener('click', () => {
+        window.seatClicks.push([...svg.querySelectorAll('rect')].indexOf(r));
+        if (r.getAttribute('stroke-width') === '2') {   // 다시 누르면 선택 풀림
+          r.setAttribute('stroke-width', 0); window.picked--;
+          document.getElementById('txtSelectSeatInfo').textContent = window.picked ? `선택한 좌석 총 ${window.picked}석이 선택되었습니다.` : '좌석을 선택해 주세요.';
+          return;
+        }
+        if (r.getAttribute('fill') === '#DDDDDD') return;
+        if (takenLeft > 0) { takenLeft--; alert('이미 선택된 좌석입니다.'); r.setAttribute('fill', '#DDDDDD'); return; }
+        r.setAttribute('stroke-width', 2); window.picked++;
+        document.getElementById('txtSelectSeatInfo').textContent = `선택한 좌석 총 ${window.picked}석이 선택되었습니다.`;
+      });
+      svg.appendChild(r);
+    }
+    document.getElementById('zoneTxt').innerHTML = `현재 보고 계신 구역은 <strong>${name}</strong>입니다.`;
+  };
+  // &single=1 : 구역 없는 예매창 — 등급 행만 있고 구역 목록 없이 바로 배치도(2 층 C 구역 모양, &mixed=1 이면 두 등급 색)
+  if (q.get('single') === '1') {
+    document.querySelectorAll('tr.box_list_area').forEach(tr => tr.remove());
+    selectedBlock(null, '2 층 C 구역');
+    document.getElementById('zoneTxt').innerHTML = '';
+  }
+  if (q.get('seatuser')) {
+    const cert = parent.document.getElementById('certification');
+    const t = setInterval(() => {
+      if (cert && cert.style.display !== 'none') return;
+      clearInterval(t);
+      setTimeout(() => document.getElementById('gd10008').click(), 800);
+      setTimeout(() => document.getElementById('li100082C').click(), 1500);
+      setTimeout(() => svg.querySelector("rect[fill='#9176F2']").dispatchEvent(new MouseEvent('click', {bubbles: true})), 2600);
+      if (q.get('seatuser') === '3') setTimeout(() => document.getElementById('nextTicketSelection').click(), 5000);   // 좌석 고른 뒤 2.4초 (동시 실행 부하에도 '선택됨'을 읽을 틈)
+      if (q.get('seatuser') === '2') {
+        setTimeout(() => document.getElementById('gd10000').click(), 4200);
+        setTimeout(() => document.getElementById('li10000FloorF1').click(), 4700);
+      }
+    }, 200);
+  }
+}
+</script>

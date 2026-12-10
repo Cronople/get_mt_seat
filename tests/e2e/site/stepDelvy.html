@@ -1,0 +1,102 @@
+<!doctype html><meta charset="utf-8"><title>stepDelvy</title>
+<body>
+<!-- 배송/결제 (2026-12-08 사용자 기록 214232 stepDelvy.htm 구조, 개인정보는 가짜 값):
+     수령방법 radio delvyTypeCodeDV0002(현장)/DV0004(모바일)/DV0003(배송) — 기본은 배송만 활성 (&delv=all 이면 모두),
+     주문자 tel1~3·email, 배송지 #part_delivery_info — 페이지가 스크립트로 채움 (&noemail=1 이메일 빈칸, &noaddr=1 주소 빈칸),
+     결제수단: 숨은 원래 라디오 payMethodCode003/009_money/009_card + 새 UI 그룹 #groupPayVbank(.on) / #groupPayOther,
+     &novbank=1 이면 무통장 불가(그룹 숨김·라디오 disabled), 전체동의 #chkAgreeAll, 결제하기 #btnFinalPayment.
+     기록: top.gmsPay = {delivery, method, bank, cash, agree, final} -->
+<div class="section_onestop"><div class="wrap_select">
+<ul class="list_step"><li><a class="btn_o_menu btn_o_menu01">좌석선택</a></li><li><a class="btn_o_menu btn_o_menu02">가격선택</a></li><li><a class="btn_o_menu btn_o_menu03 on">배송/결제</a></li></ul>
+<form id="dForm">
+<div class="box_how"><h3 class="select_tit">수령방법</h3>
+  <ul class="list_receipt_how" id="partDeliveryType">
+    <li><label><input type="radio" id="delvyTypeCodeDV0002" name="delvyTypeCode" value="DV0002" title="현장수령" onclick="return setDeliveryType(this.value);" disabled> 현장수령</label></li>
+    <li><label><input type="radio" id="delvyTypeCodeDV0004" name="delvyTypeCode" value="DV0004" title="모바일티켓" onclick="return setDeliveryType(this.value);" disabled> 모바일티켓</label></li>
+    <li><label><input type="radio" id="delvyTypeCodeDV0003" name="delvyTypeCode" value="DV0003" title="배송" onclick="return setDeliveryType(this.value);"> 배송(3,700원)</label></li>
+  </ul>
+  <h4>주문자정보</h4>
+  <div id="userName">홍길동</div>
+  <input type="hidden" id="tel" value="01000000000">
+  <input type="text" id="tel1" maxlength="4"><input type="text" id="tel2" maxlength="4"><input type="text" id="tel3" maxlength="4">
+  <input type="text" id="email">
+  <div id="part_delivery_info">
+    <h4>배송지 정보</h4>
+    <input type="text" id="delvyName"><input type="text" id="delvyTel1"><input type="text" id="delvyTel2"><input type="text" id="delvyTel3">
+    <input type="text" id="delvyZipno" disabled><input type="text" id="delvyAddr" disabled><input type="text" id="delvyAddrDtl">
+  </div>
+</div>
+<div class="box_payment"><h3 class="select_tit">결제수단</h3>
+  <ul id="hiddenPayMethodRadios" style="display: none;">
+    <li><input type="radio" id="payMethodCode009_money" name="payMethodCode" value="AP0009" onclick="setPayMethodCode(this);" title="카카오페이 머니"></li>
+    <li><input type="radio" id="payMethodCode009_card" name="payMethodCode" value="AP0009" onclick="setPayMethodCode(this);" title="카카오페이 카드"></li>
+    <li><input type="radio" id="payMethodCode001" name="payMethodCode" value="AP0001" onclick="setPayMethodCode(this);" title="신용카드"></li>
+    <li><input type="radio" id="payMethodCode003" name="payMethodCode" value="AP0003" onclick="setPayMethodCode(this);" title="무통장입금"></li>
+  </ul>
+  <div id="groupPayVbank" class="group_receipt on">
+    <div class="area_tit" role="button"><strong class="tit_g">무통장입금</strong></div>
+    <div class="area_payment">
+      <select name="bankCode" onchange="setBankContent(this);" class="sel_cate">
+        <option value="" selected="selected">입금하실 은행을 선택해주세요</option><option value="03">기업은행</option><option value="04">국민은행</option>
+        <option value="81">하나은행</option><option value="88">신한은행</option></select>
+      <input type="radio" id="cashReceiptIssueCode1" name="cashReceiptIssueCode" value="0" onclick="setCashReceiptIssueCode(this);" title="소득공제" checked="checked">
+      <input type="radio" id="cashReceiptIssueCode2" name="cashReceiptIssueCode" value="1" onclick="setCashReceiptIssueCode(this);" title="지출증빙">
+      <input type="radio" id="cashReceiptIssueCode3" name="cashReceiptIssueCode" value="" onclick="setCashReceiptIssueCode(this);" title="미발행">
+    </div>
+  </div>
+  <div id="groupPayOther" class="group_receipt">
+    <div class="area_tit" role="button"><strong class="tit_g">다른 결제 수단</strong></div>
+    <div class="area_payment"><ul class="list_receipt_how list_other">
+      <li id="liPay_kakao_money"><input type="radio" id="rdPay_kakao_money" name="rdPayUi" class="radio_pay_ui" title="카카오페이 머니" data-target="payMethodCode009_money"><label for="rdPay_kakao_money">카카오페이 머니</label></li>
+      <li id="liPay_kakao_card"><input type="radio" id="rdPay_kakao_card" name="rdPayUi" class="radio_pay_ui" title="카카오페이 카드" data-target="payMethodCode009_card"><label for="rdPay_kakao_card">카카오페이 카드</label></li>
+      <li id="liPay_card"><input type="radio" id="rdPay_card" name="rdPayUi" class="radio_pay_ui" title="신용/체크카드" data-target="payMethodCode001"><label for="rdPay_card">신용/체크카드</label></li>
+    </ul></div>
+  </div>
+</div>
+<div id="partCheckAgree"><ul class="box_agree">
+  <li class="list_agree frt"><input type="checkbox" id="chkAgreeAll" name="chkAgreeAll" title="전체 동의합니다."><label for="chkAgreeAll">전체동의</label></li>
+  <li class="list_agree"><input type="checkbox" id="chkAgree01" name="chkAgree" title="[필수] 예매 및 취소 수수료/ 취소기한을 확인하였으며 동의합니다."></li>
+  <li class="list_agree"><input type="checkbox" id="chkAgree03" name="chkAgree" title="[필수] 개인정보 수집/이용에 동의합니다."></li>
+  <li class="list_agree"><input type="checkbox" id="chkAgree04" name="chkAgree" title="[필수] 개인정보 제3자 제공 동의 및 주의사항"></li>
+</ul></div>
+</form>
+<a href="javascript: goPrevPage();" class="btnOne" id="btnPrevPayment">이전</a>
+<a href="#" class="btnOne" id="btnFinalPayment">결제하기</a>
+</div></div>
+<script>
+const q = new URLSearchParams([location.search, parent.location.search,
+  (parent.opener && parent.opener.location.search) || ''].map(s => s.replace(/^\?/, '')).join('&'));
+const $ = id => document.getElementById(id);
+const S = top.gmsPay = Object.assign(top.gmsPay || {}, {delivery: null, method: null, bank: null, cash: '0', final: 0});
+if (q.get('delv') === 'all') ['DV0002', 'DV0004'].forEach(c => $('delvyTypeCode' + c).disabled = false);
+// 실제처럼 페이지 스크립트가 주문자·배송지를 채움 (HTML 속성이 아니라 value 로)
+setTimeout(() => {
+  $('tel1').value = '010'; $('tel2').value = '0000'; $('tel3').value = '0000';
+  if (q.get('noemail') !== '1') $('email').value = 'user@example.com';
+  $('delvyName').value = '홍길동'; $('delvyTel1').value = '010'; $('delvyTel2').value = '0000'; $('delvyTel3').value = '0000';
+  if (q.get('noaddr') !== '1') { $('delvyZipno').value = '00000'; $('delvyAddr').value = '어딘가 1'; }
+}, 100);
+if (q.get('novbank') === '1') { $('groupPayVbank').style.display = 'none'; $('payMethodCode003').disabled = true; $('groupPayOther').classList.add('on'); }
+window.setDeliveryType = v => { S.delivery = v; return true; };
+window.setPayMethodCode = r => { S.method = r.title; };
+window.setBankContent = s => { S.bank = s.value; };
+window.setCashReceiptIssueCode = r => { S.cash = r.value; };
+// 새 UI: 그룹 헤더를 누르면 펼침/접힘, 무통장 그룹 헤더는 숨은 라디오도 누름 (bindNewPayMethodUi 흉내)
+$('groupPayVbank').querySelector('.area_tit').onclick = () => {
+  $('groupPayVbank').classList.toggle('on'); $('groupPayOther').classList.remove('on'); $('payMethodCode003').click(); };
+$('groupPayOther').querySelector('.area_tit').onclick = () => { $('groupPayOther').classList.toggle('on'); $('groupPayVbank').classList.remove('on'); };
+document.querySelectorAll('.radio_pay_ui').forEach(r => r.addEventListener('click', () => {
+  if (!$('groupPayOther').classList.contains('on')) return;   // 접힌 그룹 안은 누를 수 없음 (펼친 뒤 눌러야)
+  $(r.dataset.target).click(); }));
+$('chkAgreeAll').addEventListener('change', e => document.querySelectorAll('input[name=chkAgree]').forEach(c => c.checked = e.target.checked));
+$('btnFinalPayment').onclick = e => {
+  e.preventDefault();
+  S.agree = [...document.querySelectorAll('input[name=chkAgree]')].every(c => c.checked);
+  if (!S.delivery) return alert('수령방법을 선택해 주세요.');
+  if (!S.method) return alert('결제수단을 선택해 주세요.');
+  if (S.method === '무통장입금' && !S.bank) return alert('입금하실 은행을 선택해주세요.');
+  if (!S.agree) return alert('예매자 동의를 확인해 주세요.');
+  S.final++;
+  document.body.innerHTML = '<p>예매가 완료되었습니다.</p>';
+};
+</script>
